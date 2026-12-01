@@ -2,7 +2,10 @@
 # For license information, please see license.txt
 
 """Emails payroll a per-cycle attendance exception report: every employee marked
-Absent or Half Day in a payroll period, enriched with any still-pending
+Absent or Half Day in a payroll period (with the other half's status for Half
+Day; a paid-leave half with the other half Present is fully accounted and
+left out), plus every full day of an LWP Leave Application in any
+non-cancelled state, enriched with any still-pending
 regularization (Attendance Request / Leave Application), actual check-in/out
 punches -- including off-shift ones, which never attach to an Attendance
 record -- and whether each date was a holiday on that specific employee's
@@ -25,6 +28,7 @@ day; the manual button always sends regardless of that field.
 """
 
 import re
+from datetime import timedelta
 
 import frappe
 from frappe import _
@@ -39,6 +43,17 @@ from possibleworks.utils.payroll_period import _get_period_boundaries
 
 ALLOWED_ROLES = ("System Manager", "HR Manager", "HR User")
 EXCEPTION_STATUSES = ("Absent", "Half Day")
+ATTENDANCE_FIELDS = [
+	"employee",
+	"employee_name",
+	"department",
+	"attendance_date",
+	"status",
+	"half_day_status",
+	"leave_type",
+	"shift",
+	"working_hours",
+]
 
 
 # =============================================================================
@@ -180,6 +195,8 @@ def _parse_emails(value):
 
 
 def _build_report_rows(company, from_date, to_date):
+	from_date, to_date = getdate(from_date), getdate(to_date)
+
 	attendance_rows = frappe.get_all(
 		"Attendance",
 		filters={
@@ -188,17 +205,30 @@ def _build_report_rows(company, from_date, to_date):
 			"status": ["in", EXCEPTION_STATUSES],
 			"docstatus": 1,
 		},
-		fields=[
-			"employee",
-			"employee_name",
-			"department",
-			"attendance_date",
-			"status",
-			"shift",
-			"working_hours",
-		],
+		fields=ATTENDANCE_FIELDS,
 		order_by="employee, attendance_date",
 	)
+
+	lwp_types = frappe.get_all("Leave Type", filters={"is_lwp": 1}, pluck="name")
+	# Paid leave for one half + present for the other is a fully accounted day,
+	# not an exception -- same half_day_status the salary slip deducts on.
+	attendance_rows = [
+		a
+		for a in attendance_rows
+		if not (
+			a.status == "Half Day"
+			and a.leave_type
+			and a.leave_type not in lwp_types
+			and a.half_day_status == "Present"
+		)
+	]
+
+	lwp_by_key = _fetch_full_day_lwp_leaves(company, from_date, to_date, lwp_types)
+	exception_keys = {(a.employee, getdate(a.attendance_date)) for a in attendance_rows}
+	missing_lwp_keys = set(lwp_by_key) - exception_keys
+	if missing_lwp_keys:
+		attendance_rows += _rows_for_lwp_dates(missing_lwp_keys, lwp_by_key, from_date, to_date)
+		attendance_rows.sort(key=lambda a: (a.employee, getdate(a.attendance_date)))
 
 	if not attendance_rows:
 		return []
@@ -217,6 +247,8 @@ def _build_report_rows(company, from_date, to_date):
 		is_holiday = date in holidays_by_employee.get(a.employee, set())
 		checkins = checkins_by_key.get((a.employee, date_str), {"normal": [], "offshift": []})
 
+		lwp_leave = lwp_by_key.get((a.employee, date))
+
 		pending_label = ""
 		for start, end, label in pending_by_employee.get(a.employee, []):
 			if start <= date <= end:
@@ -231,6 +263,8 @@ def _build_report_rows(company, from_date, to_date):
 				"date": date_str,
 				"day_name": date.strftime("%a"),
 				"status": a.status,
+				"other_half_status": (a.half_day_status or "") if a.status == "Half Day" else "",
+				"leave": _leave_label(a, lwp_leave),
 				"working_hours": flt(a.working_hours, 2) if a.working_hours else "",
 				"holiday": _("Holiday") if is_holiday else "",
 				"is_holiday": is_holiday,
@@ -241,6 +275,97 @@ def _build_report_rows(company, from_date, to_date):
 			}
 		)
 
+	return rows
+
+
+def _leave_label(attendance, lwp_leave):
+	"""The leave behind a row: a full-day LWP application with its state, else
+	the (approved) leave Attendance itself carries, e.g. a half-day leave."""
+	if lwp_leave:
+		return f"{lwp_leave.leave_type} ({lwp_leave.status})"
+	if attendance.leave_type:
+		return f"{attendance.leave_type} ({_('Half Day')})" if attendance.status == "Half Day" else attendance.leave_type
+	return ""
+
+
+def _fetch_full_day_lwp_leaves(company, from_date, to_date, lwp_types):
+	"""{(employee, date): Leave Application} for every full (non-half) day of an
+	LWP leave in the range, in any state except Cancelled. An approved one turns
+	Attendance into "On Leave" and an Open/Rejected one may have no Attendance
+	at all, so neither shows up through the Absent/Half Day query alone."""
+	if not lwp_types:
+		return {}
+
+	applications = frappe.get_all(
+		"Leave Application",
+		filters={
+			"company": company,
+			"leave_type": ["in", lwp_types],
+			"docstatus": ["!=", 2],
+			"status": ["!=", "Cancelled"],
+			"from_date": ["<=", to_date],
+			"to_date": [">=", from_date],
+		},
+		fields=[
+			"employee",
+			"employee_name",
+			"department",
+			"from_date",
+			"to_date",
+			"half_day",
+			"half_day_date",
+			"leave_type",
+			"status",
+		],
+		# latest wins when e.g. a Rejected and a re-applied Open leave cover the same day
+		order_by="modified",
+	)
+
+	leaves = {}
+	for app in applications:
+		half_day_date = getdate(app.half_day_date or app.from_date) if app.half_day else None
+		date = max(getdate(app.from_date), from_date)
+		end = min(getdate(app.to_date), to_date)
+		while date <= end:
+			if date != half_day_date:
+				leaves[(app.employee, date)] = app
+			date += timedelta(days=1)
+	return leaves
+
+
+def _rows_for_lwp_dates(keys, lwp_by_key, from_date, to_date):
+	"""Attendance-shaped rows for LWP dates that aren't already Absent/Half Day:
+	the day's actual Attendance (e.g. "On Leave") when one exists, otherwise a
+	"Not Marked" row built from the Leave Application itself."""
+	attendance_by_key = {
+		(a.employee, getdate(a.attendance_date)): a
+		for a in frappe.get_all(
+			"Attendance",
+			filters={
+				"employee": ["in", sorted({employee for employee, _date in keys})],
+				"attendance_date": ["between", [from_date, to_date]],
+				"docstatus": 1,
+			},
+			fields=ATTENDANCE_FIELDS,
+		)
+	}
+
+	rows = []
+	for employee, date in keys:
+		attendance = attendance_by_key.get((employee, date))
+		if attendance:
+			rows.append(attendance)
+			continue
+		leave = lwp_by_key[(employee, date)]
+		rows.append(
+			frappe._dict(
+				employee=employee,
+				employee_name=leave.employee_name,
+				department=leave.department,
+				attendance_date=date,
+				status=_("Not Marked"),
+			)
+		)
 	return rows
 
 
@@ -349,7 +474,7 @@ def _build_email_body(company, from_date, to_date, rows):
 			_("Attached is the attendance exception report for {0}, {1} to {2}.").format(
 				company, frappe.utils.formatdate(from_date), frappe.utils.formatdate(to_date)
 			),
-			_("{0} Absent/Half-Day record(s) in this cycle.").format(len(rows)),
+			_("{0} Absent/Half-Day/full-day LWP record(s) in this cycle.").format(len(rows)),
 		],
 		notes=[
 			_(

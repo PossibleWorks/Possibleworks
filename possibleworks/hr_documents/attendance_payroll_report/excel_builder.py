@@ -29,6 +29,8 @@ COLUMNS = [
 	("date", "Date"),
 	("day_name", "Day"),
 	("status", "Status"),
+	("other_half_status", "Other Half Status"),
+	("leave", "Leave"),
 	("working_hours", "Working Hours"),
 	("holiday", "Holiday"),
 	("pending_request", "Pending Request"),
