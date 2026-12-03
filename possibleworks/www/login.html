@@ -53,7 +53,7 @@
 {% endmacro %}
 
 {% block head_include %}
-{{ include_style('login.bundle.css') }}
+{{ include_style('pw-login.bundle.css') }}
 {% endblock %}
 
 {% macro logo_section(title=null) %}
@@ -158,7 +158,7 @@
 				<p class="text-muted text-normal sign-up-message mt-1 mb-8">{{_("Signups have been disabled for this
 					website.")}}</p>
 				<div>
-<!-- DEBUG LOGO: {{ logo }} --><a href='/' class='btn btn-primary btn-md'>{{ _("Home") }}</a></div>
+<a href='/' class='btn btn-primary btn-md'>{{ _("Home") }}</a></div>
 			</div>
 			{%- endif -%}
 		</div>
@@ -220,7 +220,7 @@
 {% endblock %}
 
 {% block script %}
-<script>{% include "templates/includes/login/login.js" %}</script>
+<script>{% include "templates/includes/login/pw_login.js" %}</script>
 {% endblock %}
 
 {% block sidebar %}{% endblock %}
