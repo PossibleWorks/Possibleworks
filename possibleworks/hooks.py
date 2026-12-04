@@ -53,6 +53,7 @@ doctype_js = {
 	"Purchase Order": "public/js/purchase_indent/purchase_order_form.js",
 	"Request for Quotation": "public/js/purchase_indent/request_for_quotation_form.js",
 	"Payroll Period": "public/js/payroll/payroll_period_attendance_report.js",
+	"Shift Type": "public/js/shift_type/mark_absent_for_date.js",
 }
 
 # Jinja methods exposed to print formats / templates (Employee letters, Notification
