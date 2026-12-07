@@ -12,16 +12,25 @@ Calls the same reprocess server as the Attendance Reprocess page. That server po
 day's punches and rebuilds each day's Attendance, replacing any Absent HRMS marked meanwhile.
 """
 
+import json
+import time
+
 import frappe
 from frappe import _
 from frappe.utils import format_date, getdate, today
+from frappe.utils.background_jobs import get_redis_conn
 
 from possibleworks.branding.page.attendance_reprocess.attendance_reprocess import (
+	SyncServiceBusyError,
 	trigger_attendance_reprocess,
 )
 
 # Dates listed in the "attendance before new DOJ" warning; the rest are counted.
 MAX_LISTED_DATES = 10
+# A sync service busy with the same client (HTTP 409) is retried by
+# enqueue_due_attendance_sync_retries (cron, every 5 min) for about an hour.
+BUSY_RETRY_DELAY_SECONDS = 5 * 60
+BUSY_MAX_ATTEMPTS = 12
 
 
 def is_enabled() -> bool:
@@ -47,7 +56,7 @@ def sync_attendance(employee: str, from_date=None, to_date=None) -> dict:
 	return trigger_attendance_reprocess([company], [employee], str(from_date), str(to_date))
 
 
-def _queue_sync(employee: str, from_date, to_date, reason: str):
+def _queue_sync(employee: str, from_date, to_date, reason: str, attempt: int = 1):
 	if frappe.flags.in_import:
 		return
 	frappe.enqueue(
@@ -56,17 +65,29 @@ def _queue_sync(employee: str, from_date, to_date, reason: str):
 		from_date=str(getdate(from_date)),
 		to_date=str(getdate(to_date)),
 		reason=reason,
+		attempt=attempt,
 		job_id=f"attendance_sync::{employee}::{from_date}::{to_date}",
 		deduplicate=True,
 		enqueue_after_commit=True,
 	)
 
 
-def run_attendance_sync(employee: str, from_date: str, to_date: str, reason: str):
+def run_attendance_sync(employee: str, from_date: str, to_date: str, reason: str, attempt: int = 1):
 	employee_doc = frappe.get_doc("Employee", employee)
 	period = f"{format_date(from_date)} - {format_date(to_date)}"
 	try:
 		result = sync_attendance(employee, from_date, to_date)
+	except SyncServiceBusyError:
+		if attempt < BUSY_MAX_ATTEMPTS:
+			_schedule_busy_retry(employee_doc, from_date, to_date, reason, attempt, period)
+			return
+		employee_doc.add_comment(
+			"Comment",
+			_("Automatic attendance sync ({0}, {1}) gave up: the sync service stayed busy for about an hour. Use Sync Attendance to retry.").format(
+				reason, period
+			),
+		)
+		return
 	except Exception:
 		frappe.log_error(title=f"Attendance sync failed for {employee}")
 		employee_doc.add_comment(
@@ -80,6 +101,42 @@ def run_attendance_sync(employee: str, from_date: str, to_date: str, reason: str
 		"Comment",
 		_("Attendance sync ({0}, {1}) started: {2}").format(reason, period, (result or {}).get("message", "")),
 	)
+
+
+def _retry_key() -> str:
+	# Queue Redis (where RQ keeps jobs), not the cache Redis, which can evict keys.
+	return f"{frappe.local.site}:possibleworks:attendance_sync_retries"
+
+
+def _schedule_busy_retry(employee_doc, from_date, to_date, reason, attempt, period):
+	payload = {"employee": employee_doc.name, "from_date": from_date, "to_date": to_date, "reason": reason, "attempt": attempt + 1}
+	try:
+		get_redis_conn().zadd(_retry_key(), {json.dumps(payload, sort_keys=True): time.time() + BUSY_RETRY_DELAY_SECONDS})
+	except Exception:
+		frappe.log_error(title=f"Could not schedule attendance sync retry for {employee_doc.name}")
+		employee_doc.add_comment(
+			"Comment",
+			_("Automatic attendance sync ({0}, {1}) failed: the sync service was busy. Use Sync Attendance to retry.").format(
+				reason, period
+			),
+		)
+		return
+	if attempt == 1:
+		employee_doc.add_comment(
+			"Comment",
+			_("Attendance sync ({0}, {1}) is waiting: the sync service is busy with this client. It will retry automatically every 5 minutes for up to an hour.").format(
+				reason, period
+			),
+		)
+
+
+def enqueue_due_attendance_sync_retries():
+	"""Cron (every 5 min): re-queue syncs deferred because the sync service was busy."""
+	conn, key = get_redis_conn(), _retry_key()
+	for member in conn.zrangebyscore(key, "-inf", time.time()):
+		# ZREM returns 1 for exactly one caller, so overlapping runs can't queue a retry twice.
+		if conn.zrem(key, member):
+			_queue_sync(**json.loads(member))
 
 
 def queue_onboarding_attendance_sync(applicant, employee: str) -> None:

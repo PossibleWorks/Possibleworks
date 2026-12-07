@@ -223,6 +223,9 @@ scheduler_events = {
         "30 23 * * *": [
             "possibleworks.attendance_scheduler.mark_negative_attendance"
         ],
+        "*/5 * * * *": [
+            "possibleworks.employee_attendance_sync.enqueue_due_attendance_sync_retries"
+        ],
     },
     "daily": [
         "possibleworks.observer.doctype.observer_event_log.observer_event_log.run_log_cleanup",

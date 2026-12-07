@@ -5,12 +5,34 @@ import json
 
 import frappe
 import requests
+from frappe.utils import convert_utc_to_system_timezone, format_datetime, get_datetime
 
 from possibleworks.branding.doctype.attendance_sync_settings.attendance_sync_settings import (
 	AttendanceSyncSettings,
 )
 
 SYNC_SERVICE_TIMEOUT_SECONDS = 30
+
+
+class SyncServiceBusyError(frappe.ValidationError):
+	"""HTTP 409: the sync service is already syncing or reprocessing this client."""
+
+
+def _sync_busy_message(response):
+	"""HR-facing text for a 409, with the start time of the run holding the client if the
+	service sent it (`lockedSince`, UTC ISO)."""
+	running_since = ""
+	try:
+		locked_since = (response.json() or {}).get("lockedSince")
+		if locked_since:
+			local = convert_utc_to_system_timezone(get_datetime(locked_since))
+			running_since = f" (running since {format_datetime(local, 'hh:mm a')})"
+	except Exception:
+		pass  # the time is a nicety; the message still stands without it
+	return (
+		f"Attendance for this client is already being synced or reprocessed{running_since}. "
+		"Try again in a few minutes."
+	)
 
 
 def _post_to_sync_service(url, payload, action_label):
@@ -25,6 +47,10 @@ def _post_to_sync_service(url, payload, action_label):
 	except requests.exceptions.ConnectionError:
 		frappe.logger().error(f"{action_label}: could not connect to {url}")
 		frappe.throw("Could not reach the attendance sync service. Check the configured Base URL.")
+
+	if response.status_code == 409:
+		frappe.logger().info(f"{action_label}: {url} busy: {response.text}")
+		frappe.throw(_sync_busy_message(response), exc=SyncServiceBusyError, title="Sync Already Running")
 
 	if response.status_code >= 400:
 		frappe.logger().error(f"{action_label}: {url} returned {response.status_code}: {response.text}")
