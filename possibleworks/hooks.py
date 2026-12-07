@@ -144,7 +144,7 @@ doc_events = {
 		# method misses company transfers.
 		"on_update": [
 			"possibleworks.employee.sync_company_user_permission",
-			"possibleworks.employee_attendance_sync.queue_onboarding_attendance_sync",
+			"possibleworks.employee_attendance_sync.handle_employee_update",
 		],
 	},
 	# Keeps a Purchase Indent's ordered_qty / % Ordered / status current. erpnext drives
