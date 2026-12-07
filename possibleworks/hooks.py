@@ -44,6 +44,7 @@ doctype_js = {
 	"Employee": [
 		"public/js/employee/employee_letters.js",
 		"public/js/employee/employee_status_reassignment.js",
+		"public/js/employee/employee_attendance_sync.js",
 	],
 	# Route the buying flow through Purchase Indent: MR -> PI -> PO / RFQ / SQ. Each of
 	# these swaps erpnext's direct "Material Request" picker for a Purchase Indent one.
@@ -142,7 +143,10 @@ doc_events = {
 		# Runs after erpnext's own Employee.update_user_permissions (which fires first in
 		# the same on_update chain) -- see sync_company_user_permission for why that core
 		# method misses company transfers.
-		"on_update": "possibleworks.employee.sync_company_user_permission",
+		"on_update": [
+			"possibleworks.employee.sync_company_user_permission",
+			"possibleworks.employee_attendance_sync.handle_employee_update",
+		],
 	},
 	# Keeps a Purchase Indent's ordered_qty / % Ordered / status current. erpnext drives
 	# Material Request the same way, but through Purchase Order's own `status_updater`
@@ -222,6 +226,9 @@ scheduler_events = {
         ],
         "0 1 * * *": [
             "possibleworks.shift_type.mark_yesterday_absents"
+        ],
+        "*/5 * * * *": [
+            "possibleworks.employee_attendance_sync.enqueue_due_attendance_sync_retries"
         ],
     },
     "daily": [
