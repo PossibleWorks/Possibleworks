@@ -2,8 +2,11 @@
 # For license information, please see license.txt
 
 """Backfills biometric attendance for employees whose Employee record was created after
-they started work (e.g. onboarding finished on the 10th, DOJ the 7th), and reacts to later
-Date of Joining / Attendance Device ID edits.
+they started work (e.g. onboarding finished on the 10th, DOJ the 7th).
+
+Only onboarding syncs automatically, since no one is at the Employee form to ask. Form edits
+(Device ID set or changed, DOJ moved earlier) prompt the user instead (employee_attendance_sync.js),
+and bulk imports never sync: HR uses the Attendance Reprocess page for those.
 
 Calls the same reprocess server as the Attendance Reprocess page. That server posts the
 day's punches and rebuilds each day's Attendance, replacing any Absent HRMS marked meanwhile.
@@ -11,7 +14,7 @@ day's punches and rebuilds each day's Attendance, replacing any Absent HRMS mark
 
 import frappe
 from frappe import _
-from frappe.utils import add_days, format_date, getdate, today
+from frappe.utils import format_date, getdate, today
 
 from possibleworks.branding.page.attendance_reprocess.attendance_reprocess import (
 	trigger_attendance_reprocess,
@@ -21,8 +24,9 @@ from possibleworks.branding.page.attendance_reprocess.attendance_reprocess impor
 MAX_LISTED_DATES = 10
 
 
-def _is_onboarded(employee: str) -> bool:
-	return bool(frappe.db.exists("Onboarding Applicant", {"employee": employee}))
+def is_enabled() -> bool:
+	"""Per-site switch: Policy Configuration > Enable Employee Attendance Sync (off by default)."""
+	return bool(frappe.get_single("Policy Configuration").get("enable_employee_attendance_sync"))
 
 
 def sync_attendance(employee: str, from_date=None, to_date=None) -> dict:
@@ -44,6 +48,8 @@ def sync_attendance(employee: str, from_date=None, to_date=None) -> dict:
 
 
 def _queue_sync(employee: str, from_date, to_date, reason: str):
+	if frappe.flags.in_import:
+		return
 	frappe.enqueue(
 		"possibleworks.employee_attendance_sync.run_attendance_sync",
 		employee=employee,
@@ -76,36 +82,32 @@ def run_attendance_sync(employee: str, from_date: str, to_date: str, reason: str
 	)
 
 
-def handle_employee_update(doc, method=None):
-	"""Employee on_update: keeps biometric attendance in step with Device ID and DOJ edits."""
-	before = doc.get_doc_before_save()
-	old_device_id = before.attendance_device_id if before else None
-	old_doj = getdate(before.date_of_joining) if before and before.date_of_joining else None
-	new_doj = getdate(doc.date_of_joining) if doc.date_of_joining else None
-	yesterday = getdate(add_days(today(), -1))
+def queue_onboarding_attendance_sync(applicant, employee: str) -> None:
+	"""Onboarding post-step: sync DOJ -> today when the new Employee already has a Device ID."""
+	if not is_enabled():
+		return
+	device_id, doj = frappe.db.get_value("Employee", employee, ["attendance_device_id", "date_of_joining"])
+	if device_id and doj and getdate(doj) < getdate(today()):
+		_queue_sync(employee, doj, today(), _("Onboarded"))
 
-	if old_device_id and doc.attendance_device_id != old_device_id:
+
+def handle_employee_update(doc, method=None):
+	"""Employee on_update: records Device ID changes and flags attendance left before a later DOJ.
+	Syncing after a form edit is offered by a prompt in employee_attendance_sync.js."""
+	before = doc.get_doc_before_save()
+	if not before or not is_enabled():
+		return
+
+	if before.attendance_device_id and doc.attendance_device_id != before.attendance_device_id:
 		doc.add_comment(
 			"Comment",
-			_("Attendance Device ID changed from {0} to {1}.").format(old_device_id, doc.attendance_device_id or "-"),
+			_("Attendance Device ID changed from {0} to {1}.").format(
+				before.attendance_device_id, doc.attendance_device_id or "-"
+			),
 		)
 
-	if not new_doj:
-		return
-
-	if old_doj and new_doj > old_doj:
-		_warn_attendance_before_doj(doc, new_doj)
-
-	if not doc.attendance_device_id or not _is_onboarded(doc.name):
-		return
-
-	if not old_device_id:
-		# First Device ID: pull everything from DOJ (e.g. joined the 7th, onboarded the 10th).
-		if new_doj <= yesterday:
-			_queue_sync(doc.name, new_doj, today(), _("Device ID set"))
-	elif old_doj and new_doj < old_doj and new_doj <= yesterday:
-		# DOJ moved earlier: only the newly covered days, which HRMS would otherwise mark Absent.
-		_queue_sync(doc.name, new_doj, min(add_days(old_doj, -1), getdate(today())), _("Date of Joining moved earlier"))
+	if before.date_of_joining and doc.date_of_joining and getdate(doc.date_of_joining) > getdate(before.date_of_joining):
+		_warn_attendance_before_doj(doc, getdate(doc.date_of_joining))
 
 
 def _warn_attendance_before_doj(doc, new_doj):
@@ -130,4 +132,11 @@ def _warn_attendance_before_doj(doc, new_doj):
 @frappe.whitelist()
 def sync_employee_attendance(employee: str, from_date: str | None = None, to_date: str | None = None) -> dict:
 	frappe.has_permission("Employee", "write", doc=employee, throw=True)
+	if not is_enabled():
+		frappe.throw(_("Employee Attendance Sync is turned off in Policy Configuration."))
 	return sync_attendance(employee, from_date, to_date)
+
+
+@frappe.whitelist()
+def get_sync_enabled() -> bool:
+	return is_enabled()

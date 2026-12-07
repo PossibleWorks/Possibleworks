@@ -34,6 +34,7 @@ from frappe.model import no_value_fields, table_fields
 from frappe.model.document import Document
 from frappe.utils import cint, flt, get_link_to_form, getdate, today
 
+from possibleworks.employee_attendance_sync import queue_onboarding_attendance_sync
 from possibleworks.observer.constants import DEFER_IMMEDIATE_SEND_FLAG
 from possibleworks.onboarding import boarding, pending_fields, provisioning, validators
 from possibleworks.onboarding.constants import (
@@ -195,6 +196,7 @@ class OnboardingApplicant(Document):
 		"""
 		self._run_post_step(provisioning.assign_standard_role_profile, employee, _("role profile"))
 		self._run_post_step(boarding.ensure_employee_onboarding, employee, _("onboarding checklist"))
+		self._run_post_step(queue_onboarding_attendance_sync, employee, _("attendance sync"))
 
 	def _run_post_step(self, step, employee: str, label: str) -> None:
 		try:
