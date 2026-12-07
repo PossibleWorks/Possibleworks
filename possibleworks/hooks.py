@@ -220,6 +220,9 @@ scheduler_events = {
         "30 23 * * *": [
             "possibleworks.attendance_scheduler.mark_negative_attendance"
         ],
+        "0 1 * * *": [
+            "possibleworks.shift_type.mark_yesterday_absents"
+        ],
     },
     "daily": [
         "possibleworks.observer.doctype.observer_event_log.observer_event_log.run_log_cleanup",
