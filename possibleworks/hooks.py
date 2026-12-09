@@ -227,9 +227,6 @@ scheduler_events = {
         "0 1 * * *": [
             "possibleworks.shift_type.mark_yesterday_absents"
         ],
-        "*/5 * * * *": [
-            "possibleworks.employee_attendance_sync.enqueue_due_attendance_sync_retries"
-        ],
     },
     "daily": [
         "possibleworks.observer.doctype.observer_event_log.observer_event_log.run_log_cleanup",

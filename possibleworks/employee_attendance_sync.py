@@ -1,36 +1,27 @@
 # Copyright (c) 2026, Possibleworks and contributors
 # For license information, please see license.txt
 
-"""Backfills biometric attendance for employees whose Employee record was created after
-they started work (e.g. onboarding finished on the 10th, DOJ the 7th).
+"""Backfills biometric attendance for an employee whose Employee record was created after
+they started work (e.g. Employee created on the 10th, DOJ the 7th).
 
-Only onboarding syncs automatically, since no one is at the Employee form to ask. Form edits
-(Device ID set or changed, DOJ moved earlier) prompt the user instead (employee_attendance_sync.js),
-and bulk imports never sync: HR uses the Attendance Reprocess page for those.
-
-Calls the same reprocess server as the Attendance Reprocess page. That server posts the
+HR runs it from the Employee form's "Sync Attendance" button (employee_attendance_sync.js).
+It calls the same reprocess server as the Attendance Reprocess page. That server posts the
 day's punches and rebuilds each day's Attendance, replacing any Absent HRMS marked meanwhile.
-"""
 
-import json
-import time
+Every date in the range must have a shift and a valid holiday list first. Without a shift HRMS
+never marks the day Absent and the rebuild ignores the shift's thresholds. Without a holiday list
+HRMS marks holidays Absent.
+"""
 
 import frappe
 from frappe import _
-from frappe.utils import format_date, getdate, today
-from frappe.utils.background_jobs import get_redis_conn
+from frappe.utils import add_days, format_date, getdate, today
+from hrms.utils.holiday_list import get_holiday_list_ranges_for_employee
 
-from possibleworks.branding.page.attendance_reprocess.attendance_reprocess import (
-	SyncServiceBusyError,
-	trigger_attendance_reprocess,
-)
+from possibleworks.branding.page.attendance_reprocess.attendance_reprocess import trigger_attendance_reprocess
 
 # Dates listed in the "attendance before new DOJ" warning; the rest are counted.
 MAX_LISTED_DATES = 10
-# A sync service busy with the same client (HTTP 409) is retried by
-# enqueue_due_attendance_sync_retries (cron, every 5 min) for about an hour.
-BUSY_RETRY_DELAY_SECONDS = 5 * 60
-BUSY_MAX_ATTEMPTS = 12
 
 
 def is_enabled() -> bool:
@@ -53,104 +44,95 @@ def sync_attendance(employee: str, from_date=None, to_date=None) -> dict:
 	if from_date > to_date:
 		frappe.throw(_("From Date must be on or before To Date."))
 
+	validate_shift_and_holiday_list(employee, from_date, to_date)
 	return trigger_attendance_reprocess([company], [employee], str(from_date), str(to_date))
 
 
-def _queue_sync(employee: str, from_date, to_date, reason: str, attempt: int = 1):
-	if frappe.flags.in_import:
-		return
-	frappe.enqueue(
-		"possibleworks.employee_attendance_sync.run_attendance_sync",
-		employee=employee,
-		from_date=str(getdate(from_date)),
-		to_date=str(getdate(to_date)),
-		reason=reason,
-		attempt=attempt,
-		job_id=f"attendance_sync::{employee}::{from_date}::{to_date}",
-		deduplicate=True,
-		enqueue_after_commit=True,
+def validate_shift_and_holiday_list(employee: str, from_date, to_date) -> None:
+	"""Throws, listing the uncovered dates, unless every date has a shift and a holiday list."""
+	problems = []
+	if missing := _dates_without_shift(employee, from_date, to_date):
+		problems.append(
+			_("No shift for {0}. Set a Default Shift on the Employee or add a Shift Assignment.").format(
+				_format_date_ranges(missing)
+			)
+		)
+	if missing := _dates_without_holiday_list(employee, from_date, to_date):
+		problems.append(
+			_(
+				"No valid Holiday List for {0}. Add a Holiday List Assignment, or extend the assigned Holiday List's dates."
+			).format(_format_date_ranges(missing))
+		)
+	if problems:
+		frappe.throw(
+			"<br>".join(f"• {p}" for p in problems),
+			title=_("Cannot Sync Attendance"),
+		)
+
+
+def _dates_between(from_date, to_date):
+	day = getdate(from_date)
+	while day <= getdate(to_date):
+		yield day
+		day = add_days(day, 1)
+
+
+def _dates_without_shift(employee: str, from_date, to_date) -> list:
+	# Same sources HRMS uses to find who to mark Absent: Default Shift, then active Shift Assignments.
+	if frappe.db.get_value("Employee", employee, "default_shift"):
+		return []
+	assignments = frappe.get_all(
+		"Shift Assignment",
+		filters={"employee": employee, "docstatus": 1, "status": "Active", "start_date": ("<=", to_date)},
+		fields=["start_date", "end_date"],
 	)
+	return [
+		day
+		for day in _dates_between(from_date, to_date)
+		if not any(a.start_date <= day and (not a.end_date or day <= a.end_date) for a in assignments)
+	]
 
 
-def run_attendance_sync(employee: str, from_date: str, to_date: str, reason: str, attempt: int = 1):
-	employee_doc = frappe.get_doc("Employee", employee)
-	period = f"{format_date(from_date)} - {format_date(to_date)}"
-	try:
-		result = sync_attendance(employee, from_date, to_date)
-	except SyncServiceBusyError:
-		if attempt < BUSY_MAX_ATTEMPTS:
-			_schedule_busy_retry(employee_doc, from_date, to_date, reason, attempt, period)
-			return
-		employee_doc.add_comment(
-			"Comment",
-			_("Automatic attendance sync ({0}, {1}) gave up: the sync service stayed busy for about an hour. Use Sync Attendance to retry.").format(
-				reason, period
-			),
+def _dates_without_holiday_list(employee: str, from_date, to_date) -> list:
+	# HRMS's own resolver (Holiday List Assignments, employee then company), plus the list's own
+	# From/To: HRMS uses an expired list anyway and then finds no holidays in it.
+	ranges = get_holiday_list_ranges_for_employee(employee, from_date, to_date, raise_exception=False)
+	validity = {
+		hl.name: hl
+		for hl in frappe.get_all(
+			"Holiday List",
+			filters={"name": ("in", list({r.holiday_list for r in ranges}) or [""])},
+			fields=["name", "from_date", "to_date"],
 		)
-		return
-	except Exception:
-		frappe.log_error(title=f"Attendance sync failed for {employee}")
-		employee_doc.add_comment(
-			"Comment",
-			_("Automatic attendance sync ({0}, {1}) failed. Use Sync Attendance to retry.").format(
-				reason, period
-			),
-		)
-		return
-	employee_doc.add_comment(
-		"Comment",
-		_("Attendance sync ({0}, {1}) started: {2}").format(reason, period, (result or {}).get("message", "")),
+	}
+
+	def covered(day):
+		for r in ranges:
+			if getdate(r.from_date) <= day <= getdate(r.to_date):
+				hl = validity.get(r.holiday_list)
+				return bool(hl) and getdate(hl.from_date) <= day <= getdate(hl.to_date)
+		return False
+
+	return [day for day in _dates_between(from_date, to_date) if not covered(day)]
+
+
+def _format_date_ranges(dates: list) -> str:
+	"""[1, 2, 3, 7 Dec] -> "01-12-2026 to 03-12-2026, 07-12-2026"."""
+	spans = []
+	for day in dates:
+		if spans and add_days(spans[-1][1], 1) == day:
+			spans[-1][1] = day
+		else:
+			spans.append([day, day])
+	return ", ".join(
+		format_date(start) if start == end else _("{0} to {1}").format(format_date(start), format_date(end))
+		for start, end in spans
 	)
-
-
-def _retry_key() -> str:
-	# Queue Redis (where RQ keeps jobs), not the cache Redis, which can evict keys.
-	return f"{frappe.local.site}:possibleworks:attendance_sync_retries"
-
-
-def _schedule_busy_retry(employee_doc, from_date, to_date, reason, attempt, period):
-	payload = {"employee": employee_doc.name, "from_date": from_date, "to_date": to_date, "reason": reason, "attempt": attempt + 1}
-	try:
-		get_redis_conn().zadd(_retry_key(), {json.dumps(payload, sort_keys=True): time.time() + BUSY_RETRY_DELAY_SECONDS})
-	except Exception:
-		frappe.log_error(title=f"Could not schedule attendance sync retry for {employee_doc.name}")
-		employee_doc.add_comment(
-			"Comment",
-			_("Automatic attendance sync ({0}, {1}) failed: the sync service was busy. Use Sync Attendance to retry.").format(
-				reason, period
-			),
-		)
-		return
-	if attempt == 1:
-		employee_doc.add_comment(
-			"Comment",
-			_("Attendance sync ({0}, {1}) is waiting: the sync service is busy with this client. It will retry automatically every 5 minutes for up to an hour.").format(
-				reason, period
-			),
-		)
-
-
-def enqueue_due_attendance_sync_retries():
-	"""Cron (every 5 min): re-queue syncs deferred because the sync service was busy."""
-	conn, key = get_redis_conn(), _retry_key()
-	for member in conn.zrangebyscore(key, "-inf", time.time()):
-		# ZREM returns 1 for exactly one caller, so overlapping runs can't queue a retry twice.
-		if conn.zrem(key, member):
-			_queue_sync(**json.loads(member))
-
-
-def queue_onboarding_attendance_sync(applicant, employee: str) -> None:
-	"""Onboarding post-step: sync DOJ -> today when the new Employee already has a Device ID."""
-	if not is_enabled():
-		return
-	device_id, doj = frappe.db.get_value("Employee", employee, ["attendance_device_id", "date_of_joining"])
-	if device_id and doj and getdate(doj) < getdate(today()):
-		_queue_sync(employee, doj, today(), _("Onboarded"))
 
 
 def handle_employee_update(doc, method=None):
 	"""Employee on_update: records Device ID changes and flags attendance left before a later DOJ.
-	Syncing after a form edit is offered by a prompt in employee_attendance_sync.js."""
+	Syncing is manual, from the Sync Attendance button (employee_attendance_sync.js)."""
 	before = doc.get_doc_before_save()
 	if not before or not is_enabled():
 		return
