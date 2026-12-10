@@ -189,6 +189,9 @@ doc_events = {
 		],
 		"on_submit": "possibleworks.finance.purchase_indent_budget_status.update_from_purchase_invoice",
 	},
+	"Sales Invoice": {
+		"before_validate": "possibleworks.finance.invoice_taxes.validate_item_tax_templates",
+	},
     "*": {
         "after_insert": "possibleworks.observer.observer.handle_workflow_event",
         "on_update": "possibleworks.observer.observer.handle_workflow_event",
