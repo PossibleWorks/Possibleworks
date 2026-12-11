@@ -249,6 +249,8 @@ def get_workflow_position(doctype: str, docname: str) -> Dict:
     """
     from frappe.model.workflow import get_workflow_name, is_transition_condition_satisfied
 
+    from possibleworks.finance.receipt_approval import assigned_approvers
+
     workflow_name = get_workflow_name(doctype)
     if not workflow_name:
         return {"current_state": None, "is_initial_state": False, "transitions": []}
@@ -279,6 +281,10 @@ def get_workflow_position(doctype: str, docname: str) -> Dict:
         # if nothing anywhere leads into it.
         "is_initial_state": not any(t.next_state == current_state for t in workflow.transitions),
         "transitions": transitions,
+        # Users this step is restricted to, when the document names them (a Purchase
+        # Receipt goes to whoever requested the goods -- see finance/receipt_approval.py).
+        # Empty means the step is open to every holder of the transitions' roles.
+        "assigned_to": assigned_approvers(doc, current_state),
         # How the document could have ARRIVED here. Frappe records only the resulting
         # state -- `apply_workflow` ends with add_comment("Workflow", next_state.state)
         # -- so the name of the action taken exists nowhere in the document's history and
