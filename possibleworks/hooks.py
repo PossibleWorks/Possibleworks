@@ -171,6 +171,7 @@ doc_events = {
 	},
 	"Purchase Receipt": {
 		"before_insert": "possibleworks.finance.service_naming.set_service_naming_series",
+		"validate": "possibleworks.finance.receipt_approval.guard_receipt_approval",
 	},
 	# Reduces payment_days for the Sandwich Leave Policy's holiday-only gap days (the
 	# bridging leave dates already reduce payment_days natively once marked Absent, so
@@ -188,6 +189,9 @@ doc_events = {
 			"possibleworks.finance.invoice_taxes.validate_item_tax_templates",
 		],
 		"on_submit": "possibleworks.finance.purchase_indent_budget_status.update_from_purchase_invoice",
+	},
+	"Sales Invoice": {
+		"before_validate": "possibleworks.finance.invoice_taxes.validate_item_tax_templates",
 	},
     "*": {
         "after_insert": "possibleworks.observer.observer.handle_workflow_event",
