@@ -61,6 +61,127 @@ def _available_stock_qty(row):
 	)
 
 
+def _indent_row_by_order_row(indent_rows):
+	"""Submitted Purchase Order rows that buy against the given indent rows.
+
+	An order row names its indent row directly only when it was raised straight from the
+	indent. Through a quotation the link stays behind on the earlier rows: a Supplier
+	Quotation row keeps erpnext's `request_for_quotation_item`, an order row its
+	`supplier_quotation_item`, and the vendor's quotation does not carry the indent fields
+	forward. So the indent row is taken from whichever of the order row, its quotation
+	row or that quotation's RFQ row has it, in that order.
+	"""
+	po_item = frappe.qb.DocType("Purchase Order Item")
+	sq_item = frappe.qb.DocType("Supplier Quotation Item")
+	rfq_item = frappe.qb.DocType("Request for Quotation Item")
+
+	rows = (
+		frappe.qb.from_(po_item)
+		.left_join(sq_item)
+		.on(po_item.supplier_quotation_item == sq_item.name)
+		.left_join(rfq_item)
+		.on(sq_item.request_for_quotation_item == rfq_item.name)
+		.select(
+			po_item.name,
+			po_item.purchase_indent_item,
+			sq_item.purchase_indent_item,
+			rfq_item.purchase_indent_item,
+		)
+		.where(
+			(po_item.docstatus == 1)
+			& (
+				po_item.purchase_indent_item.isin(indent_rows)
+				| sq_item.purchase_indent_item.isin(indent_rows)
+				| rfq_item.purchase_indent_item.isin(indent_rows)
+			)
+		)
+		.run()
+	)
+
+	wanted = set(indent_rows)
+	by_order_row = {}
+	for order_row, *candidates in rows:
+		indent_row = next((c for c in candidates if c), None)
+		if indent_row in wanted:
+			by_order_row[order_row] = indent_row
+	return by_order_row
+
+
+def _received_stock_qty_by_indent_row(indent_rows):
+	"""Stock-UOM quantity taken into stock against each Purchase Indent row.
+
+	Receipt rows carry no link to the indent, only to the Purchase Order row
+	(`purchase_order_item`; `po_detail` on an invoice), so this goes through the order
+	row (see `_indent_row_by_order_row`). A Purchase Invoice that updates stock receives
+	goods the same way a Purchase Receipt does, so it counts too; one that does not is
+	only a bill. Returns carry a negative `stock_qty` and net off.
+	"""
+	if not indent_rows:
+		return {}
+
+	by_order_row = _indent_row_by_order_row(indent_rows)
+	if not by_order_row:
+		return {}
+	order_rows = list(by_order_row)
+
+	pr_item = frappe.qb.DocType("Purchase Receipt Item")
+	pi_item = frappe.qb.DocType("Purchase Invoice Item")
+	invoice = frappe.qb.DocType("Purchase Invoice")
+
+	by_receipt = (
+		frappe.qb.from_(pr_item)
+		.select(pr_item.purchase_order_item, Sum(pr_item.stock_qty))
+		.where(pr_item.purchase_order_item.isin(order_rows) & (pr_item.docstatus == 1))
+		.groupby(pr_item.purchase_order_item)
+		.run()
+	)
+	by_invoice = (
+		frappe.qb.from_(pi_item)
+		.join(invoice)
+		.on(pi_item.parent == invoice.name)
+		.select(pi_item.po_detail, Sum(pi_item.stock_qty))
+		.where(
+			pi_item.po_detail.isin(order_rows)
+			& (invoice.docstatus == 1)
+			& (invoice.update_stock == 1)
+		)
+		.groupby(pi_item.po_detail)
+		.run()
+	)
+
+	received = {}
+	for order_row, qty in (*by_receipt, *by_invoice):
+		indent_row = by_order_row[order_row]
+		received[indent_row] = received.get(indent_row, 0.0) + flt(qty)
+	return received
+
+
+def _pending_indent_stock_qty(material_request_item):
+	"""What indents have claimed on a request row but not yet received, in stock UOM.
+
+	An indent is a claim on the shortage only until its goods arrive. Once they are in
+	the store they are stock this request is owed, so they stop counting against it --
+	otherwise a fully indented line could never be issued, however much was received.
+	Capped per indent row, so an over-delivery on one indent cannot release another
+	indent's claim. Drafts count (as in `_consumed_stock_qty`) and have received nothing.
+	"""
+	indent_item = frappe.qb.DocType("Purchase Indent Item")
+	rows = (
+		frappe.qb.from_(indent_item)
+		.select(indent_item.name, indent_item.stock_qty)
+		.where(
+			(indent_item.material_request_item == material_request_item)
+			& (indent_item.docstatus < 2)
+		)
+		.run()
+	)
+	if not rows:
+		return 0.0
+
+	received = _received_stock_qty_by_indent_row([name for name, _qty in rows])
+	return sum(max(flt(qty) - flt(received.get(name)), 0.0) for name, qty in rows)
+
+
 def _outstanding_stock_qty(row):
 	"""What is still uncovered on a request row, in stock UOM.
 
@@ -68,10 +189,14 @@ def _outstanding_stock_qty(row):
 	`ordered_qty`. That column is inert here by design: these requests are `Purchase`
 	type, for which `MaterialRequest.update_completed_qty` returns early, so it never
 	reflects an issue. Reading it would report a covered line as fully outstanding.
+
+	Only the part of an indent still awaiting delivery is held back (see
+	`_pending_indent_stock_qty`); what it has received is owed to the requester again and
+	becomes issuable as the store's stock allows.
 	"""
 	issued = _consumed_stock_qty("Stock Entry Detail", lambda c: c.transfer_qty, row.name)
-	indented = _consumed_stock_qty("Purchase Indent Item", lambda c: c.stock_qty, row.name)
-	return max(flt(row.stock_qty) - issued - indented, 0.0)
+	pending_indent = _pending_indent_stock_qty(row.name)
+	return max(flt(row.stock_qty) - issued - pending_indent, 0.0)
 
 
 @frappe.whitelist()
@@ -406,14 +531,11 @@ def _material_requests_behind_payment(payment_entry):
 def _unissued_stock_qty(row):
 	"""What a request row still owes its requester, in stock UOM.
 
-	Deliberately NOT `_outstanding_stock_qty`. That one also subtracts the quantity an
-	indent has claimed, which is right while the indent is still a pending claim -- it
-	stops the Stores Manager indenting or issuing the same shortage twice. By the time a
-	payment has been made, though, that claim has been fulfilled: the indent became a
-	Purchase Order, the order became a receipt, and the goods are now the very stock
-	being issued. Subtracting it again would count it twice and leave a fully indented
-	request with nothing issuable, which is exactly what happens if this calls the other
-	helper.
+	Deliberately NOT `_outstanding_stock_qty`. That one also holds back whatever an
+	indent has claimed but not yet received, which is right while the claim is pending --
+	it stops the Stores Manager indenting or issuing the same shortage twice. By the time
+	a payment has been made, though, that claim has been fulfilled -- the indent became a
+	Purchase Order and the goods were bought -- so nothing is held back here.
 
 	Only issues are subtracted, so a line part-issued from existing stock at approval
 	time correctly owes just the remainder.

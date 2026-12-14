@@ -1,7 +1,7 @@
 # Copyright (c) 2026, Possibleworks and contributors
 # For license information, please see license.txt
 
-"""Item-level GST and TDS for Purchase Invoices created outside the desk.
+"""Item-level GST and TDS for invoices created outside the desk.
 
 ERPNext v16 already does the work: each item row carries its own
 `item_tax_template` (GST slab) and `tax_withholding_category` (TDS section),
@@ -19,10 +19,19 @@ the desk:
 2. The app needs to show taxes before saving. `preview_purchase_invoice` runs
    the same steps as `PurchaseInvoice.validate` on an unsaved copy, so the
    numbers on screen are exactly what a save would produce.
+
+Sales Invoices get the same item-level GST through `preview_sales_invoice`.
+Their TDS is the customer's: the customer deducts it when paying, so it is
+not part of the invoice. ERPNext's own withholding on a Sales Invoice is TCS
+(added to the bill), so `apply_tds` stays off and the TDS the customer is
+expected to deduct is only computed for display (`customer_tds_entries`); it
+is booked as TDS receivable when the payment comes in.
 """
 
 import json
+from collections import defaultdict
 
+import erpnext
 import frappe
 from erpnext.accounts.doctype.tax_withholding_entry.tax_withholding_entry import PurchaseTaxWithholding
 from frappe import _
@@ -43,20 +52,53 @@ def supplier_has_tds(supplier):
 	return bool(category or group)
 
 
-def supplier_tds_group(supplier):
-	"""The supplier's Tax Withholding Group, else its Supplier Type (Company,
-	Individual...) when a group of that name exists. TDS rates differ by the
-	deductee's type, and every supplier records that type, so suppliers never
-	set up for TDS still get the right rate row."""
-	if not supplier:
+def party_tds_group(party_type, party):
+	"""The party's Tax Withholding Group, else its type (Company, Individual...)
+	when a group of that name exists. TDS rates differ by the deductee's type,
+	and every party records that type, so parties never set up for TDS still
+	get the right rate row."""
+	if not party:
 		return None
-	group, supplier_type = frappe.get_cached_value(
-		"Supplier", supplier, ["tax_withholding_group", "supplier_type"]
+	type_field = "supplier_type" if party_type == "Supplier" else "customer_type"
+	group, party_kind = frappe.get_cached_value(
+		party_type, party, ["tax_withholding_group", type_field]
 	) or (None, None)
 	if group:
 		return group
-	if supplier_type and frappe.db.exists("Tax Withholding Group", supplier_type):
-		return supplier_type
+	if party_kind and frappe.db.exists("Tax Withholding Group", party_kind):
+		return party_kind
+	return None
+
+
+def supplier_tds_group(supplier):
+	return party_tds_group("Supplier", supplier)
+
+
+def default_invoice_currency(party_type, party, company):
+	"""The currency the desk form gives a new invoice: the party's default
+	currency, else its account's, else the company's. Left blank, an insert
+	takes the global default (INR) before the party is looked at, so a USD
+	customer would be invoiced in INR."""
+	from erpnext.accounts.party import get_party_account_currency
+
+	if not (party and company):
+		return None
+	return (
+		frappe.get_cached_value(party_type, party, "default_currency")
+		or get_party_account_currency(party_type, party, company)
+		or erpnext.get_company_currency(company)
+	)
+
+
+def section_rate(section, group, posting_date):
+	"""The section's TDS rate for the deductee group on the date, or None."""
+	category = frappe.get_cached_doc("Tax Withholding Category", section)
+	for rate in category.rates:
+		if (
+			frappe.utils.getdate(rate.from_date) <= posting_date <= frappe.utils.getdate(rate.to_date)
+			and (rate.tax_withholding_group or "") == (group or "")
+		):
+			return frappe.utils.flt(rate.tax_withholding_rate)
 	return None
 
 
@@ -119,15 +161,7 @@ def validate_tds_rates(doc, method=None):
 	posting_date = frappe.utils.getdate(doc.posting_date or frappe.utils.today())
 	sections = line_tds_sections(doc)
 
-	missing = []
-	for section in sorted(sections):
-		category = frappe.get_cached_doc("Tax Withholding Category", section)
-		if not any(
-			frappe.utils.getdate(rate.from_date) <= posting_date <= frappe.utils.getdate(rate.to_date)
-			and (rate.tax_withholding_group or "") == (group or "")
-			for rate in category.rates
-		):
-			missing.append(section)
+	missing = [section for section in sorted(sections) if section_rate(section, group, posting_date) is None]
 
 	if missing:
 		frappe.throw(
@@ -156,8 +190,9 @@ def preview_purchase_invoice(doc, refresh_party=0):
 	again for the new supplier.
 
 	Returns the computed document (items, taxes, tax_withholding_entries and
-	totals). TDS rows are always recomputed, so any sent by the client are
-	ignored.
+	totals) plus `company_currency`. TDS rows are always recomputed, so any
+	sent by the client are ignored. A blank `currency` or `conversion_rate` is
+	filled the way a save would: the party's currency and the day's rate.
 	"""
 	if isinstance(doc, str):
 		doc = json.loads(doc)
@@ -181,6 +216,8 @@ def preview_purchase_invoice(doc, refresh_party=0):
 
 	doc.taxes = taxes
 	doc.tax_withholding_entries = []
+	if not doc.get("currency"):
+		doc.currency = default_invoice_currency("Supplier", doc.get("supplier"), doc.get("company"))
 
 	pi = frappe.get_doc(doc)
 	# TDS entries are matched to the invoice by name, which insert() assigns
@@ -213,6 +250,7 @@ def preview_purchase_invoice(doc, refresh_party=0):
 	PurchaseTaxWithholding(pi).on_validate()
 
 	result = pi.as_dict(convert_dates_to_str=True)
+	result["company_currency"] = erpnext.get_company_currency(pi.company)
 	for row, item in zip(result.get("items") or [], pi.items, strict=False):
 		row["allowed_item_tax_templates"] = allowed_item_tax_templates(pi, item)
 	# The markers set above must not travel back to the client and into a save.
@@ -322,13 +360,136 @@ def validate_item_tax_templates(doc, method=None):
 			)
 
 
-def template_accounts(template):
+def template_accounts(template, side="Purchase"):
 	if not template:
 		return set()
 	return set(
 		frappe.get_all(
-			"Purchase Taxes and Charges",
-			filters={"parent": template, "parenttype": "Purchase Taxes and Charges Template"},
+			f"{side} Taxes and Charges",
+			filters={"parent": template, "parenttype": f"{side} Taxes and Charges Template"},
 			pluck="account_head",
 		)
 	)
+
+
+def customer_tds_entries(doc):
+	"""TDS the customer is expected to deduct from this invoice, one entry per
+	section: the section's rate for the customer's Tax Withholding Group (else
+	its customer type) on the lines' net amount excluding GST, in company
+	currency. Display only: thresholds are the deductor's to apply, and the
+	amount is booked when the payment comes in."""
+	group = party_tds_group("Customer", doc.customer)
+	posting_date = frappe.utils.getdate(doc.posting_date or frappe.utils.today())
+
+	taxable = defaultdict(float)
+	for row in doc.items:
+		if row.item_code and row.tax_withholding_category and row.get("apply_tds") != 0:
+			taxable[row.tax_withholding_category] += frappe.utils.flt(row.base_net_amount)
+
+	entries, missing = [], []
+	for section, amount in taxable.items():
+		rate = section_rate(section, group, posting_date)
+		if rate is None:
+			missing.append(section)
+			continue
+		entries.append(
+			{
+				"tax_withholding_category": section,
+				"tax_rate": rate,
+				"taxable_amount": frappe.utils.flt(amount, 2),
+				"withholding_amount": frappe.utils.flt(amount * rate / 100, 2),
+			}
+		)
+
+	if missing:
+		frappe.throw(
+			_(
+				"TDS section {0} has no rate for customer type {1} on {2}. Set the Tax Withholding "
+				"Group on customer {3}, or add a rate row for it in the section."
+			).format(
+				", ".join(frappe.bold(s) for s in sorted(missing)),
+				frappe.bold(group or _("(not set)")),
+				frappe.utils.formatdate(posting_date),
+				frappe.bold(doc.customer),
+			),
+			title=_("Missing TDS Rate"),
+		)
+	return entries
+
+
+@frappe.whitelist()
+def preview_sales_invoice(doc, refresh_party=0):
+	"""Dry run of a Sales Invoice's taxes and totals. Never saves.
+
+	Works like `preview_purchase_invoice`. `tax_withholding_entries` in the
+	result is the TDS the customer is expected to deduct (see
+	`customer_tds_entries`), not ERPNext's TCS: `apply_tds` is always off.
+
+	For a submitted or cancelled invoice, or a draft the user cannot edit, only
+	`tax_withholding_entries` is returned, computed from the saved document.
+	"""
+	if isinstance(doc, str):
+		doc = json.loads(doc)
+
+	doc = frappe._dict(doc)
+	doc.doctype = "Sales Invoice"
+
+	is_saved = bool(doc.get("name") and frappe.db.exists("Sales Invoice", doc.name))
+	if is_saved and (
+		frappe.db.get_value("Sales Invoice", doc.name, "docstatus") != 0
+		or not frappe.has_permission("Sales Invoice", "write", doc.name)
+	):
+		saved = frappe.get_doc("Sales Invoice", doc.name)
+		saved.check_permission("read")
+		return {
+			"tax_withholding_entries": customer_tds_entries(saved),
+			"company_currency": erpnext.get_company_currency(saved.company),
+		}
+
+	ptype = "write" if is_saved else "create"
+	if not frappe.has_permission("Sales Invoice", ptype):
+		frappe.throw(_("Not permitted to {0} Sales Invoice").format(ptype), frappe.PermissionError)
+
+	taxes = [row for row in (doc.get("taxes") or []) if not row.get("is_tax_withholding_account")]
+	if frappe.utils.cint(refresh_party):
+		# Rows from the old customer's GST template go; rows added by hand stay.
+		old_accounts = template_accounts(doc.get("taxes_and_charges"), side="Sales")
+		taxes = [row for row in taxes if row.get("account_head") not in old_accounts]
+		for field in PARTY_TAX_FIELDS:
+			doc[field] = None
+
+	doc.taxes = taxes
+	doc.tax_withholding_entries = []
+	doc.apply_tds = 0
+	if not doc.get("currency"):
+		doc.currency = default_invoice_currency("Customer", doc.get("customer"), doc.get("company"))
+
+	si = frappe.get_doc(doc)
+	if not is_saved:
+		si.name = PREVIEW_NAME
+		si.set("__islocal", 1)
+
+	for df in si.meta.get_table_fields():
+		for row in si.get(df.fieldname) or []:
+			if not row.name or not is_saved:
+				row.set("__islocal", 1)
+	si._set_defaults()
+
+	# Same order as SalesInvoice.validate -> AccountsController.validate.
+	si.set_missing_values(for_validate=True)
+	si.set_taxes_and_charges()
+	validate_item_tax_templates(si)
+	si.calculate_taxes_and_totals()
+
+	result = si.as_dict(convert_dates_to_str=True)
+	result["company_currency"] = erpnext.get_company_currency(si.company)
+	result["tax_withholding_entries"] = customer_tds_entries(si)
+	for row, item in zip(result.get("items") or [], si.items, strict=False):
+		row["allowed_item_tax_templates"] = allowed_item_tax_templates(si, item)
+	result.pop("__islocal", None)
+	for df in si.meta.get_table_fields():
+		for row in result.get(df.fieldname) or []:
+			row.pop("__islocal", None)
+	if not is_saved:
+		result["name"] = None
+	return result
