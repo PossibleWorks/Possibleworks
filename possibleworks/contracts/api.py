@@ -197,6 +197,5 @@ def create_blank_contract(space: str, title: str) -> str:
 @frappe.whitelist(methods=["POST"])
 def set_field_values(name: str, values: dict | str) -> None:
 	require_enabled()
-	doc = frappe.get_doc(CONTRACT, name)
-	doc.check_permission("read")
-	contract_values.set_field_values(doc, Actor(user=frappe.session.user), frappe.parse_json(values))
+	frappe.get_doc(CONTRACT, name).check_permission("read")
+	contract_values.set_field_values(name, Actor(user=frappe.session.user), frappe.parse_json(values))

@@ -3,8 +3,8 @@
 """Single home for Contracts access rules (space level now; contract/field level later)."""
 
 import frappe
+from frappe.utils import cint, get_datetime
 
-from possibleworks.contracts.render_inputs import field_access_for
 from possibleworks.contracts.turns import current_turn
 from possibleworks.contracts.types import Access, Actor, FieldAcc
 
@@ -147,28 +147,35 @@ def _max_access(levels) -> str | None:
 
 # Participant columns that decide who can do what; changing any of them needs Full.
 PARTICIPANT_KEYS = ("user", "email", "access", "role_key", "is_signer", "sign_order")
-
-
 FIELD_ACCESS_KEYS = ("field_key", "role_key", "access")
+# Set only by server flows (send, sign, remind), which save with ignore_permissions; a client save never changes them.
+LOCKED_CONTRACT_KEYS = ("status", "sent_on", "expires_on", "completed_on", "content_hash", "signed_pdf", "pdf_hash")
+LOCKED_PARTICIPANT_KEYS = ("status", "signed_on", "signed_ip", "user_agent", "signature_file", "signed_content_hash",
+	"token_hash", "token_expires_on", "replaced_token_hash", "link_sent_on", "last_reminded_on", "otp_hash",
+	"otp_expires_on", "otp_attempts", "otp_window_start", "otp_send_count")
 
 
 def stored_state(doc) -> frappe._dict:
-	"""Owner, space, participants and field_access as saved. A client-sent doc is never trusted for access to an existing contract."""
+	"""Owner, space, locked columns, participants and field_access as saved. A client-sent doc is never trusted for access to an existing contract."""
 	if doc.is_new():
 		return frappe._dict(owner=doc.owner, space=doc.get("space"), participants=doc.get("participants") or [],
 			field_access=doc.get("field_access") or [])
-	owner, space = frappe.db.get_value(CONTRACT, doc.name, ["owner", "space"])
 	rows = lambda dt, keys: frappe.get_all(dt, filters={"parent": doc.name, "parenttype": CONTRACT}, fields=list(keys), order_by="idx")
-	return frappe._dict(owner=owner, space=space, participants=rows(PARTICIPANT, PARTICIPANT_KEYS),
+	return frappe._dict(frappe.db.get_value(CONTRACT, doc.name, ["owner", "space", *LOCKED_CONTRACT_KEYS], as_dict=True),
+		participants=rows(PARTICIPANT, ("name", *PARTICIPANT_KEYS, *LOCKED_PARTICIPANT_KEYS)),
 		field_access=rows("Possibleworks Contract Field Access", FIELD_ACCESS_KEYS))
 
 
 def _staff_access(user: str, stored) -> Access | None:
-	"""Access from being admin or owner (Full) or a space member, leaving participant rows out."""
-	if is_contract_admin(user) or stored.owner == user:
+	"""Owner (Full) or the space level, leaving admins and participant rows out."""
+	if stored.owner == user:
 		return "Full"
 	space_level = space_access(stored.space, user) if stored.space else None
 	return SPACE_TO_CONTRACT.get(space_level)
+
+
+def _row_access(user: str, stored) -> list:
+	return [p.get("access") for p in stored.participants if p.get("user") == user]
 
 
 def contract_access(doc, user: str, stored=None) -> Access | None:
@@ -176,17 +183,47 @@ def contract_access(doc, user: str, stored=None) -> Access | None:
 	if is_contract_admin(user):
 		return "Full"
 	stored = stored or stored_state(doc)
-	return _max_access([_staff_access(user, stored)] + [p.get("access") for p in stored.participants if p.get("user") == user])
+	return _max_access([_staff_access(user, stored), *_row_access(user, stored)])
 
 
 def _signature(rows, keys) -> list[tuple]:
 	return sorted(tuple(str(r.get(k) or "") for k in keys) for r in rows)
 
 
+def _locked(row, doctype: str, keys, blank_status: str) -> tuple:
+	"""Locked columns normalised so a DB row and a client-sent row compare equal (dates as datetimes, 0 and the default status as blank)."""
+	meta, out = frappe.get_meta(doctype), []
+	for k in keys:
+		v, ft = row.get(k), meta.get_field(k).fieldtype
+		if ft in ("Date", "Datetime"):
+			v = get_datetime(v) if v else None
+		elif ft == "Int":
+			v = cint(v)
+		out.append("" if not v or (k == "status" and v == blank_status) else str(v))
+	return tuple(out)
+
+
+def _check_locked_columns(doc, stored) -> None:
+	"""Status, sending and signing columns: unchanged on a client save, blank on a client insert or a new row, and a row holding any is never removed."""
+	blank = lambda keys: ("",) * len(keys)
+	before = _locked(stored, CONTRACT, LOCKED_CONTRACT_KEYS, "Draft") if stored else blank(LOCKED_CONTRACT_KEYS)
+	old_rows = {p.name: _locked(p, PARTICIPANT, LOCKED_PARTICIPANT_KEYS, "Pending") for p in stored.participants} if stored else {}
+	new_rows = {p.name: _locked(p, PARTICIPANT, LOCKED_PARTICIPANT_KEYS, "Pending") for p in doc.participants}
+	changed = before != _locked(doc, CONTRACT, LOCKED_CONTRACT_KEYS, "Draft") or any(
+		new_rows.get(n, blank(LOCKED_PARTICIPANT_KEYS)) != old_rows.get(n, blank(LOCKED_PARTICIPANT_KEYS))
+		for n in old_rows.keys() | new_rows.keys())
+	if changed:
+		frappe.throw(frappe._("Status, sending and signing details change only through their own actions."), frappe.PermissionError)
+
+
 def check_contract_changes(doc, stored, user: str | None = None) -> None:
-	"""Called first in validate with the stored state: only admins change the owner; only Full changes who has access or field access."""
+	"""Called first in validate with the stored state (None for a new contract). On every client save: locked columns
+	never change; only admins change the owner; only Full changes who has access or field access."""
 	user = user or frappe.session.user
-	if doc.is_new() or doc.flags.ignore_permissions or is_contract_admin(user):
+	if doc.flags.ignore_permissions:
+		return
+	_check_locked_columns(doc, stored)
+	if doc.is_new() or is_contract_admin(user):
 		return
 	if doc.owner != stored.owner:
 		frappe.throw(frappe._("Only a Contract Admin can change the owner."), frappe.PermissionError)
@@ -212,30 +249,42 @@ def is_frozen(doc) -> bool:
 	return any(p.status == "Signed" for p in doc.participants)
 
 
+def field_access_for(doc, role_key: str | None) -> dict[str, FieldAcc]:
+	"""One role's grid row; a field with no row is not listed (readable)."""
+	if not role_key:
+		return {}
+	return {a.field_key: a.access.lower() for a in doc.field_access if a.role_key == role_key and a.access}
+
+
 def _staff_field_access(doc, user: str | None) -> FieldAcc:
-	"""Edit or Full: write in Draft, read after. Any other staff access (e.g. space View): read."""
+	"""Edit or Full: write in Draft, read after. Any other staff access (e.g. space View): read. Uses the doc's own rows (it is stored)."""
 	if not user:
 		return "hidden"
-	stored = stored_state(doc)
-	if contract_access(doc, user, stored) in ("Edit", "Full"):
+	if is_contract_admin(user):
+		staff = level = "Full"
+	else:
+		staff = _staff_access(user, doc)
+		level = _max_access([staff, *_row_access(user, doc)])
+	if level in ("Edit", "Full"):
 		return "write" if doc.status == "Draft" else "read"
-	return "read" if _staff_access(user, stored) else "hidden"
+	return "read" if staff else "hidden"
 
 
 def _participant_field_access(doc, row, keys) -> dict[str, FieldAcc]:
-	"""A role's grid row (no row = read), with write only in Draft or on their turn once Sent.
+	"""A role's grid row (no row = read). Write needs a share above View, and Draft or their turn once Sent.
 	Without a role (shared): read, but hidden wherever any role is hidden."""
 	if not row.role_key:
 		hidden = {a.field_key for a in doc.field_access if a.access == "Hidden"}
 		return {k: "hidden" if k in hidden else "read" for k in keys}
-	may_write = doc.status == "Draft" or (doc.status == "Sent" and row.name in {p.name for p in current_turn(doc)})
+	may_write = row.access != "View" and (
+		doc.status == "Draft" or (doc.status == "Sent" and row.name in {p.name for p in current_turn(doc)}))
 	grid = field_access_for(doc, row.role_key)
 	return {k: "read" if grid.get(k, "read") == "write" and not may_write else grid.get(k, "read") for k in keys}
 
 
 def field_access(doc, actor: Actor) -> dict[str, FieldAcc]:
 	"""Hidden / read / write per field for one actor: the best of their staff access and each of their participant rows.
-	Judged on the doc's own status and rows, so pass a contract loaded from the database, never a client-sent one."""
+	Judged on the doc's own owner, status and rows, so pass a contract loaded from the database, never a client-sent one."""
 	keys = [f.field_key for f in doc.fields]
 	if actor.participant:
 		base, rows = "hidden", [p for p in doc.participants if p.name == actor.participant]
@@ -248,6 +297,11 @@ def field_access(doc, actor: Actor) -> dict[str, FieldAcc]:
 	if is_frozen(doc):
 		return {k: "read" if acc == "write" else acc for k, acc in result.items()}
 	return result
+
+
+def can_fill_new_field(doc, actor: Actor) -> bool:
+	"""A field added in the same save: only staff who may write every field (Edit or Full, Draft, nobody signed)."""
+	return not actor.participant and not is_frozen(doc) and _staff_field_access(doc, actor.user) == "write"
 
 
 def _manages_contracts(space: str | None, user: str) -> bool:

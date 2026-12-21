@@ -14,6 +14,7 @@ from frappe import _
 FIELD_TYPES = ("Text", "Number", "Date", "Select", "Check", "Table")
 TABLE_COLUMN_TYPES = ("Text", "Number", "Date")
 FIELD_KEY_RE = re.compile(r"^[a-z][a-z0-9_]{1,59}$")
+ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 
 def validate_field_key(key: str) -> None:
@@ -39,11 +40,13 @@ def _select_options(options: str | None) -> list[str]:
 def _is_number(value: str) -> bool:
 	try:
 		return math.isfinite(float(value))
-	except ValueError:
+	except (TypeError, ValueError):
 		return False
 
 
 def _is_iso_date(value: str) -> bool:
+	if not ISO_DATE_RE.match(value):
+		return False
 	try:
 		date.fromisoformat(value)
 		return True
@@ -55,7 +58,7 @@ def _is_table(options: str | None, value: str) -> bool:
 	"""A JSON list of objects using only the table's column keys (options were checked when the field was defined)."""
 	try:
 		rows = json.loads(value)
-	except ValueError:
+	except (TypeError, ValueError):
 		return False
 	columns = {c["key"] for c in json.loads(options or "[]")}
 	return isinstance(rows, list) and all(isinstance(r, dict) and r.keys() <= columns for r in rows)
@@ -69,7 +72,7 @@ def validate_field_value(label: str, fieldtype: str, options: str | None, value:
 		"Select": lambda v: v in _select_options(options),
 		"Check": lambda v: v in ("0", "1"),
 		"Table": lambda v: _is_table(options, v),
-	}.get(fieldtype, lambda v: True)(value)
+	}.get(fieldtype, lambda v: True)(str(value))
 	if not ok:
 		frappe.throw(_("{0} needs a valid {1} value.").format(frappe.bold(label), fieldtype))
 

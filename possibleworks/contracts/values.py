@@ -11,7 +11,7 @@ import frappe
 from frappe import _
 from frappe.utils import now_datetime
 
-from possibleworks.contracts.access import field_access, is_frozen
+from possibleworks.contracts.access import CONTRACT, can_fill_new_field, field_access, is_frozen
 from possibleworks.contracts.fields import validate_field_value
 from possibleworks.contracts.types import Actor, ContractFrozenError
 
@@ -34,14 +34,25 @@ def _filler(doc, actor: Actor) -> str | None:
 	return actor.user
 
 
-def set_field_values(doc, actor: Actor, values: dict[str, Any]) -> None:
-	"""Set values by field key and save. `doc` must be freshly loaded: only its value rows may differ from the database."""
+def _value(row) -> str | None:
+	v = row.value if row else None
+	return None if v is None or v == "" else str(v)
+
+
+def _deny() -> None:
+	# One message for unknown, hidden and read-only keys, so a reply never reveals that a hidden field exists.
+	frappe.throw(_("You cannot change this field"), frappe.PermissionError)
+
+
+def set_field_values(name: str, actor: Actor, values: dict[str, Any]) -> None:
+	"""Set values by field key on contract `name` and save. Loads the contract itself, so only value rows can change."""
 	if not isinstance(values, dict):
 		frappe.throw(_("values must be an object."))
+	doc = frappe.get_doc(CONTRACT, name)
 	rows = {f.field_key: f for f in doc.fields}
 	for key, value in values.items():
 		if key not in rows:
-			frappe.throw(_("Unknown field {0}.").format(frappe.bold(key)))
+			_deny()
 		rows[key].value = _to_text(value)
 	doc.flags.contract_actor = actor
 	# Per-field access (check_value_changes, in validate) is the access check here. The contract-level
@@ -49,29 +60,34 @@ def set_field_values(doc, actor: Actor, values: dict[str, Any]) -> None:
 	doc.save(ignore_permissions=True)
 
 
-def check_value_changes(doc) -> None:
-	"""Every changed value needs write access (judged on the stored contract) and a valid type, and is stamped
-	with filled_by / filled_on. Unchanged rows keep their stored stamps, so a client cannot forge them."""
-	before = doc.get_doc_before_save()
-	if not before:
-		return
-	old = {f.field_key: f for f in before.fields}
-	changed = []
-	for row in doc.fields:
-		prev = old.get(row.field_key)
-		row.filled_by, row.filled_on = (prev.filled_by, prev.filled_on) if prev else (None, None)
-		if (row.value or None) != (prev and prev.value or None):
-			changed.append(row)
-	if not changed:
-		return
+def _check_write(before, actor: Actor, changed, old) -> None:
 	if is_frozen(before):
 		frappe.throw(_("Values are locked because someone has signed"), ContractFrozenError)
-	actor = doc.flags.contract_actor or Actor(user=frappe.session.user)
 	access = field_access(before, actor)
-	filled_by, filled_on = _filler(before, actor), now_datetime()
-	for row in changed:
-		if access.get(row.field_key) != "write":
-			frappe.throw(_("You cannot change {0}.").format(frappe.bold(row.label)), frappe.PermissionError)
-		if row.value:
-			validate_field_value(row.label, row.fieldtype, row.options, row.value)
-		row.filled_by, row.filled_on = filled_by, filled_on
+	for key in changed:
+		if not (access.get(key) == "write" if key in old else can_fill_new_field(before, actor)):
+			_deny()
+
+
+def check_value_changes(doc) -> None:
+	"""Runs in the contract's validate on every save, insert included. A changed value (a dropped row counts as cleared)
+	needs write access judged on the stored contract, and a valid type; it is stamped with filled_by / filled_on.
+	Unchanged rows keep their stored stamps, so a client cannot forge them."""
+	before = None if doc.is_new() else doc.get_doc_before_save()
+	actor = doc.flags.contract_actor or Actor(user=frappe.session.user)
+	old = {f.field_key: f for f in before.fields} if before else {}
+	new = {f.field_key: f for f in doc.fields}
+	for key, row in new.items():
+		prev = old.get(key)
+		row.filled_by, row.filled_on = (prev.filled_by, prev.filled_on) if prev else (None, None)
+	changed = [k for k in old.keys() | new.keys() if _value(old.get(k)) != _value(new.get(k))]
+	if not changed:
+		return
+	if before:
+		_check_write(before, actor, changed, old)
+	filled_by, filled_on = _filler(before or doc, actor), now_datetime()
+	for key in changed:
+		if row := new.get(key):
+			if _value(row):
+				validate_field_value(row.label, row.fieldtype, row.options, _value(row))
+			row.filled_by, row.filled_on = filled_by, filled_on
