@@ -113,6 +113,7 @@ def space_query_conditions(user=None) -> str:
 
 
 TEMPLATE = "Possibleworks Contract Template"
+PREVIEWABLE = (TEMPLATE, "Possibleworks Contract")
 
 
 def template_has_permission(doc, ptype=None, user=None) -> bool:

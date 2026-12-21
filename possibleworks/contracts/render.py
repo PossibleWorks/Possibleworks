@@ -21,8 +21,11 @@ def _soup(html: str | None) -> BeautifulSoup:
 
 
 def extract_field_keys(html: str | None) -> set[str]:
-	"""Keys of every field chip (<span data-field="key">) in the body."""
-	return {t["data-field"] for t in _soup(html).find_all(attrs={"data-field": True}) if t["data-field"]}
+	"""Keys of every field placed in the body: chips (data-field) and table blocks (data-table-field)."""
+	soup = _soup(html)
+	return {
+		t[attr] for attr in ("data-field", "data-table-field") for t in soup.find_all(attrs={attr: True}) if t[attr]
+	}
 
 
 def extract_condition_keys(html: str | None) -> set[str]:

@@ -3,12 +3,13 @@
 """Contracts methods called through the pw-server broker as the logged-in user.
 Thin: check the switch and access, delegate, return. Doc permissions come from hooks."""
 
-import frappe
-
 from typing import Literal
+
+import frappe
 
 from possibleworks.contracts import people
 from possibleworks.contracts.access import (
+	PREVIEWABLE,
 	SPACE,
 	TEMPLATE,
 	can_create_contracts,
@@ -170,7 +171,7 @@ def delete_template(name: str) -> None:
 @frappe.whitelist()
 def preview(doctype: Literal["Possibleworks Contract Template", "Possibleworks Contract"], name: str, as_role: str | None = None) -> dict:
 	require_enabled()
-	if doctype not in ("Possibleworks Contract Template", "Possibleworks Contract"):
+	if doctype not in PREVIEWABLE:
 		frappe.throw(frappe._("Cannot preview {0}.").format(doctype))
 	doc = frappe.get_doc(doctype, name)
 	doc.check_permission("read")
