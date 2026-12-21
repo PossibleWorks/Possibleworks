@@ -54,6 +54,18 @@ def space_has_permission(doc, ptype=None, user=None) -> bool:
 	return bool(level) and SPACE_RANK[level] >= SPACE_RANK[needed]
 
 
+def check_space_move(doc, user=None) -> None:
+	"""Re-parenting an existing space needs Manage space on the new parent; top level needs admin."""
+	user = user or frappe.session.user
+	if doc.is_new() or doc.flags.ignore_permissions or not doc.has_value_changed("parent_contract_space"):
+		return
+	new_parent = doc.parent_contract_space
+	if _is_admin(user):
+		return
+	if not new_parent or space_access(new_parent, user) != "Manage space":
+		frappe.throw(frappe._("Not permitted to move this space there."), frappe.PermissionError)
+
+
 def space_query_conditions(user=None) -> str:
 	user = user or frappe.session.user
 	if _is_admin(user):

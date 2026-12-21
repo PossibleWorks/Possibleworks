@@ -5,11 +5,14 @@ import frappe
 from frappe import _
 from frappe.utils.nestedset import NestedSet
 
+from possibleworks.contracts.access import check_space_move
+
 
 class ContractSpace(NestedSet):
 	nsm_parent_field = "parent_contract_space"
 
 	def validate(self):
+		check_space_move(self)
 		if self.parent_contract_space:
 			parent_for = frappe.db.get_value("Contract Space", self.parent_contract_space, "space_for")
 			if parent_for != self.space_for:

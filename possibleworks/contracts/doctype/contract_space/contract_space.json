@@ -130,6 +130,9 @@
   },
   {
    "read": 1,
+   "write": 1,
+   "create": 1,
+   "delete": 1,
    "report": 1,
    "role": "Contract User"
   }
