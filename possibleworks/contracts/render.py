@@ -1,9 +1,19 @@
 # Copyright (c) 2026, Possibleworks and contributors
 # For license information, please see license.txt
 
-"""Contract body rendering. Task 8 extends this file; for now only key extraction."""
+"""Contract body rendering: fills values, conditions, tables, parties and signatures into stored HTML.
 
+Pure: no DB reads, callers pass all data. Cleaning lives in sanitize.py (re-exported here).
+"""
+
+import json
+from html import escape
+
+import frappe
 from bs4 import BeautifulSoup
+
+from possibleworks.contracts.sanitize import is_file_url, sanitize  # noqa: F401
+from possibleworks.contracts.types import FieldAcc
 
 
 def _soup(html: str | None) -> BeautifulSoup:
@@ -18,3 +28,129 @@ def extract_field_keys(html: str | None) -> set[str]:
 def extract_condition_keys(html: str | None) -> set[str]:
 	"""Keys that conditional blocks (data-if="key") depend on."""
 	return {t["data-if"] for t in _soup(html).find_all(attrs={"data-if": True}) if t["data-if"]}
+
+
+def _fmt(value, fieldtype: str | None) -> str:
+	if value in (None, ""):
+		return ""
+	value = str(value)
+	if fieldtype == "Date":
+		try:
+			return frappe.utils.formatdate(value)
+		except Exception:
+			return value
+	return value
+
+
+def _test(op: str | None, actual: str | None, expected: str | None) -> bool:
+	actual, expected = actual or "", expected or ""
+	return {
+		"equals": actual == expected,
+		"not_equals": actual != expected,
+		"contains": expected in actual,
+		"is_empty": actual.strip() == "",
+		"is_not_empty": actual.strip() != "",
+	}.get(op or "", False)  # unknown op hides the block
+
+
+def _table_html(rows_json: str | None, options: str | None) -> str:
+	try:
+		cols = json.loads(options or "[]")
+		rows = json.loads(rows_json or "[]")
+	except ValueError:
+		cols, rows = [], []
+	if not isinstance(cols, list) or not isinstance(rows, list):
+		cols, rows = [], []
+	cols = [c for c in cols if isinstance(c, dict) and c.get("key")]
+	head = "".join(f"<th>{escape(str(c.get('label') or c['key']))}</th>" for c in cols)
+	body = "".join(
+		"<tr>" + "".join(f"<td>{escape(_fmt(row.get(c['key']), c.get('type')))}</td>" for c in cols) + "</tr>"
+		for row in rows
+		if isinstance(row, dict)
+	)
+	return f"<table><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table>"
+
+
+def _parties_html(parties: list[dict]) -> str:
+	rows = "".join(
+		"<tr>"
+		+ "".join(
+			f"<td>{escape(str(p.get(k) or ''))}</td>"
+			for k in ("referred_as", "legal_name", "party_type", "registration_no", "address")
+		)
+		+ "</tr>"
+		for p in parties
+	)
+	return f"<table><tbody>{rows}</tbody></table>" if rows else ""
+
+
+def _signatures_html(signers: list[dict]) -> str:
+	cells = []
+	for s in signers:
+		sig = f'<img src="{escape(s["signature_url"])}">' if is_file_url(s.get("signature_url")) else ""
+		signed = f"<br>{escape(_fmt(s.get('signed_on'), 'Date'))}" if s.get("signed_on") else ""
+		cells.append(
+			f"<td>{sig}<p><strong>{escape(str(s.get('label') or ''))}</strong></p>"
+			f"<p>{escape(str(s.get('full_name') or ''))}</p><p>{escape(str(s.get('title') or ''))}</p>"
+			f"<p>{escape(str(s.get('status') or ''))}{signed}</p></td>"
+		)
+	return f"<table><tbody><tr>{''.join(cells)}</tr></tbody></table>" if cells else ""
+
+
+def _fill(tag, fragment: str) -> None:
+	tag.clear()
+	if fragment:
+		tag.append(BeautifulSoup(fragment, "html.parser"))
+
+
+def render(
+	html: str | None,
+	*,
+	fields: dict[str, dict],
+	values: dict[str, str | None],
+	parties: list[dict],
+	signers: list[dict],
+	access: dict[str, FieldAcc] | None = None,
+	logo_url: str | None = None,
+) -> str:
+	"""Fill a stored contract body. All interpolated data is escaped; never trusts values."""
+	access = access or {}
+	soup = _soup(html)
+	hidden = {k for k, v in access.items() if v == "hidden"}
+	vals = {k: (None if k in hidden else v) for k, v in values.items()}  # hidden keys never feed conditions
+
+	for tag in soup.find_all(attrs={"data-if": True}):  # document order: parents before children
+		if tag.decomposed:
+			continue
+		if _test(tag.get("data-op"), vals.get(tag["data-if"]), tag.get("data-value")):
+			tag.unwrap()
+		else:
+			tag.decompose()
+
+	for tag in soup.find_all(attrs={"data-field": True}):
+		key = tag["data-field"]
+		if key in hidden:
+			tag.decompose()
+			continue
+		fdef = fields.get(key) or {}
+		tag.string = _fmt(vals.get(key), fdef.get("fieldtype")) or f"[{fdef.get('label') or key}]"
+
+	for tag in soup.find_all(attrs={"data-table-field": True}):
+		key = tag["data-table-field"]
+		if key in hidden:
+			tag.decompose()
+		else:
+			_fill(tag, _table_html(vals.get(key), (fields.get(key) or {}).get("options")))
+
+	for tag in soup.find_all(attrs={"data-block": True}):
+		block = tag["data-block"]
+		if block == "parties":
+			_fill(tag, _parties_html(parties))
+		elif block == "signatures":
+			_fill(tag, _signatures_html(signers))
+		elif block == "logo" and is_file_url(logo_url):
+			_fill(tag, f'<img src="{escape(logo_url)}">')
+		else:
+			tag.decompose()
+
+	return str(soup)
