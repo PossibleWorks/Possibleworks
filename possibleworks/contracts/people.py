@@ -47,8 +47,14 @@ def set_role(user: str, role: str | None, changed_by: str) -> None:
 	if table == "role_profiles":
 		# Strip a bare contract role too, so the profiles alone decide.
 		doc.set("roles", [r for r in doc.roles if r.role not in CONTRACT_ROLES])
+	if not role and not _keeps_desk_access(doc):
+		frappe.throw(
+			_("{0} has no other roles, so removing their Contracts role would remove their access to PossibleWorks. Give them another role first.").format(doc.full_name or user)
+		)
 	doc.flags.ignore_permissions = True  # the caller is a Contract Admin, who need not have User write rights
 	doc.save()
+	if doc.user_type != "System User":  # safety net: the transaction rolls back
+		frappe.throw(_("{0} would lose access to PossibleWorks, so the change was not saved.").format(doc.full_name or user))
 	if _contract_role(set(frappe.get_roles(user))) != role:
 		frappe.throw(_("The contract role of {0} could not be changed. Check the user's Role Profiles.").format(user))
 	doc.add_comment(
@@ -58,3 +64,13 @@ def set_role(user: str, role: str | None, changed_by: str) -> None:
 
 def _contract_role(roles: set[str]) -> str | None:
 	return next((r for r in CONTRACT_ROLES if r in roles), None)
+
+
+def _keeps_desk_access(doc) -> bool:
+	"""Whether the user's roles, once their profiles are expanded, still include a desk role (else Frappe makes them a Website User)."""
+	if doc.get("role_profiles"):
+		roles = {r.role for p in doc.role_profiles for r in frappe.get_cached_doc("Role Profile", p.role_profile).roles}
+	else:
+		roles = {r.role for r in doc.roles}
+	roles -= set(CONTRACT_ROLES)
+	return bool(roles) and bool(frappe.db.exists("Role", {"name": ["in", list(roles)], "desk_access": 1}))
