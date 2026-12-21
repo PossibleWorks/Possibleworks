@@ -289,4 +289,9 @@ fixtures = [
         "doctype": "Role",
         "filters": [["name", "in", ["Attendance Sync Admin", "Contract Admin", "Contract User"]]],
     },
+    # One-role profiles so a contract role survives on users whose roles come from Role Profiles.
+    {
+        "doctype": "Role Profile",
+        "filters": [["name", "in", ["Contract Admin", "Contract User"]]],
+    },
 ]

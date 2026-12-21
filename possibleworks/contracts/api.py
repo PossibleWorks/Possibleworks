@@ -7,6 +7,7 @@ import frappe
 
 from possibleworks.contracts import people
 from possibleworks.contracts.access import (
+	SPACE,
 	can_create_contracts,
 	is_contract_admin,
 	require_contract_admin,
@@ -14,7 +15,6 @@ from possibleworks.contracts.access import (
 )
 from possibleworks.contracts.settings import get_settings, require_enabled
 
-SPACE = "Contract Space"
 DATA_FIELD = "Contract Data Field"
 # Fields a browser may set. space_for is fixed once created (children must match their parent).
 SPACE_CREATE_FIELDS = ("space_name", "parent_contract_space", "space_for", "members")
@@ -34,9 +34,19 @@ def _upsert(doctype: str, data: dict, create_fields, update_fields, **defaults) 
 	return doc.name
 
 
+def _parse_doc(doc: dict | str) -> dict:
+	data = frappe.parse_json(doc)
+	if not isinstance(data, dict):
+		frappe.throw(frappe._("doc must be an object."))
+	return data
+
+
 def _members(data: dict) -> dict:
 	if "members" in data:
-		data["members"] = [{"user": m.get("user"), "access": m.get("access")} for m in data["members"] or []]
+		members = data["members"] or []
+		if not isinstance(members, list) or not all(isinstance(m, dict) for m in members):
+			frappe.throw(frappe._("members must be a list of objects."))
+		data["members"] = [{"user": m.get("user"), "access": m.get("access")} for m in members]
 	return data
 
 
@@ -83,7 +93,7 @@ def get_space(name: str) -> dict:
 @frappe.whitelist()
 def save_space(doc: dict | str) -> str:
 	require_enabled()
-	data = _members(frappe.parse_json(doc))
+	data = _members(_parse_doc(doc))
 	# Every space is a folder that may hold sub-spaces.
 	return _upsert(SPACE, data, SPACE_CREATE_FIELDS, SPACE_UPDATE_FIELDS, is_group=1)
 
@@ -102,7 +112,7 @@ def list_data_fields() -> list[dict]:
 @frappe.whitelist()
 def save_data_field(doc: dict | str) -> str:
 	require_enabled()
-	return _upsert(DATA_FIELD, frappe.parse_json(doc), DATA_FIELD_FIELDS, DATA_FIELD_FIELDS)
+	return _upsert(DATA_FIELD, _parse_doc(doc), DATA_FIELD_FIELDS, DATA_FIELD_FIELDS)
 
 
 @frappe.whitelist()
