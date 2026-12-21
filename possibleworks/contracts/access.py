@@ -147,40 +147,45 @@ def _max_access(levels) -> str | None:
 PARTICIPANT_KEYS = ("user", "email", "access", "role_key", "is_signer", "sign_order")
 
 
-def _stored(doc):
-	"""(owner, space, participant rows) as saved. A client-sent doc is never trusted for access to an existing contract."""
+FIELD_ACCESS_KEYS = ("field_key", "role_key", "access")
+
+
+def stored_state(doc) -> frappe._dict:
+	"""Owner, space, participants and field_access as saved. A client-sent doc is never trusted for access to an existing contract."""
 	if doc.is_new():
-		return doc.owner, doc.get("space"), doc.get("participants") or []
+		return frappe._dict(owner=doc.owner, space=doc.get("space"), participants=doc.get("participants") or [],
+			field_access=doc.get("field_access") or [])
 	owner, space = frappe.db.get_value(CONTRACT, doc.name, ["owner", "space"])
-	rows = frappe.get_all(PARTICIPANT, filters={"parent": doc.name, "parenttype": CONTRACT},
-		fields=list(PARTICIPANT_KEYS), order_by="idx")
-	return owner, space, rows
+	rows = lambda dt, keys: frappe.get_all(dt, filters={"parent": doc.name, "parenttype": CONTRACT}, fields=list(keys), order_by="idx")
+	return frappe._dict(owner=owner, space=space, participants=rows(PARTICIPANT, PARTICIPANT_KEYS),
+		field_access=rows("Possibleworks Contract Field Access", FIELD_ACCESS_KEYS))
 
 
-def contract_access(doc, user: str) -> Access | None:
+def contract_access(doc, user: str, stored=None) -> Access | None:
 	"""Highest of: admin or owner (Full), the user's participant rows, and the space level (all as stored)."""
 	if is_contract_admin(user):
 		return "Full"
-	owner, space, rows = _stored(doc)
-	if owner == user:
+	stored = stored or stored_state(doc)
+	if stored.owner == user:
 		return "Full"
-	space_level = space_access(space, user) if space else None
-	return _max_access([SPACE_TO_CONTRACT.get(space_level)] + [p.get("access") for p in rows if p.get("user") == user])
+	space_level = space_access(stored.space, user) if stored.space else None
+	return _max_access([SPACE_TO_CONTRACT.get(space_level)] + [p.get("access") for p in stored.participants if p.get("user") == user])
 
 
-def _signature(rows) -> list[tuple]:
-	return sorted(tuple(str(r.get(k) or "") for k in PARTICIPANT_KEYS) for r in rows)
+def _signature(rows, keys) -> list[tuple]:
+	return sorted(tuple(str(r.get(k) or "") for k in keys) for r in rows)
 
 
-def check_contract_changes(doc, user: str | None = None) -> None:
-	"""Called first in validate: only admins change the owner; only Full changes who has access."""
+def check_contract_changes(doc, stored, user: str | None = None) -> None:
+	"""Called first in validate with the stored state: only admins change the owner; only Full changes who has access or field access."""
 	user = user or frappe.session.user
 	if doc.is_new() or doc.flags.ignore_permissions or is_contract_admin(user):
 		return
-	owner, _space, rows = _stored(doc)
-	if doc.owner != owner:
+	if doc.owner != stored.owner:
 		frappe.throw(frappe._("Only a Contract Admin can change the owner."), frappe.PermissionError)
-	if _signature(doc.participants) != _signature(rows) and contract_access(doc, user) != "Full":
+	changed = (_signature(doc.participants, PARTICIPANT_KEYS) != _signature(stored.participants, PARTICIPANT_KEYS)
+		or _signature(doc.field_access, FIELD_ACCESS_KEYS) != _signature(stored.field_access, FIELD_ACCESS_KEYS))
+	if changed and contract_access(doc, user, stored) != "Full":
 		frappe.throw(frappe._("Only someone with Full access can change who has access."), frappe.PermissionError)
 
 

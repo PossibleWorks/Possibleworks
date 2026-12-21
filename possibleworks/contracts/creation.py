@@ -26,12 +26,11 @@ def _participant_row(data, roles: dict) -> dict:
 	if access not in ACCESS_LEVELS:
 		frappe.throw(_("Participant access must be one of {0}.").format(", ".join(ACCESS_LEVELS)))
 	row = {"access": access, **{k: data[k] for k in PERSON_KEYS if data.get(k)}}
-	if row.get("user"):
-		pass  # the contract's validate checks it is enabled staff
-	elif row.get("email") and row.get("full_name"):
+	# A user row is checked (enabled staff) by the contract's validate.
+	if not row.get("user"):
+		if not (row.get("email") and row.get("full_name")):
+			frappe.throw(_("A participant needs a user, or an email and a full name."))
 		validate_email_address(row["email"], throw=True)
-	else:
-		frappe.throw(_("A participant needs a user, or an email and a full name."))
 	if data.get("role_key"):
 		role = roles.get(data["role_key"])
 		if not role:
