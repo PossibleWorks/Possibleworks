@@ -57,7 +57,7 @@ def _table_html(rows_json: str | None, options: str | None) -> str:
 	try:
 		cols = json.loads(options or "[]")
 		rows = json.loads(rows_json or "[]")
-	except ValueError:
+	except (TypeError, ValueError):
 		cols, rows = [], []
 	if not isinstance(cols, list) or not isinstance(rows, list):
 		cols, rows = [], []
