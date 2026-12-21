@@ -7,8 +7,9 @@ from typing import Literal
 
 import frappe
 
-from possibleworks.contracts import creation, people
+from possibleworks.contracts import creation, people, values as contract_values
 from possibleworks.contracts.access import (
+	CONTRACT,
 	PREVIEWABLE,
 	SPACE,
 	TEMPLATE,
@@ -21,6 +22,7 @@ from possibleworks.contracts.render import render
 from possibleworks.contracts.render_inputs import build_render_inputs
 from possibleworks.contracts.settings import get_settings, require_enabled
 from possibleworks.contracts.templates import save_template as _save_template, template_dict
+from possibleworks.contracts.types import Actor
 
 DATA_FIELD = "Contract Data Field"
 # Fields a browser may set. space_for is fixed once created (children must match their parent).
@@ -190,3 +192,11 @@ def create_contract_from_template(template: str, space: str, title: str, partici
 def create_blank_contract(space: str, title: str) -> str:
 	require_enabled()
 	return creation.create_blank(space, title)
+
+
+@frappe.whitelist(methods=["POST"])
+def set_field_values(name: str, values: dict | str) -> None:
+	require_enabled()
+	doc = frappe.get_doc(CONTRACT, name)
+	doc.check_permission("read")
+	contract_values.set_field_values(doc, Actor(user=frappe.session.user), frappe.parse_json(values))

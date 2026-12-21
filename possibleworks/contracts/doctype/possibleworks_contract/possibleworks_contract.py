@@ -8,6 +8,7 @@ from frappe.model.document import Document
 from possibleworks.contracts.definition import check_definition
 from possibleworks.contracts.participants import check_participants
 from possibleworks.contracts.access import check_contract_changes, stored_state
+from possibleworks.contracts.values import check_value_changes
 
 
 class PossibleworksContract(Document):
@@ -18,3 +19,4 @@ class PossibleworksContract(Document):
 			frappe.throw(_("A contract must live in a space for Contracts."))
 		check_participants(self, stored)
 		check_definition(self)
+		check_value_changes(self)

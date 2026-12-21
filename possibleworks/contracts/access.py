@@ -4,7 +4,9 @@
 
 import frappe
 
-from possibleworks.contracts.types import Access
+from possibleworks.contracts.render_inputs import field_access_for
+from possibleworks.contracts.turns import current_turn
+from possibleworks.contracts.types import Access, Actor, FieldAcc
 
 SPACE_RANK = {"View": 1, "Manage contracts": 2, "Link": 3, "Manage space": 4}
 ADMIN_ROLES = {"Contract Admin", "System Manager"}
@@ -161,15 +163,20 @@ def stored_state(doc) -> frappe._dict:
 		field_access=rows("Possibleworks Contract Field Access", FIELD_ACCESS_KEYS))
 
 
+def _staff_access(user: str, stored) -> Access | None:
+	"""Access from being admin or owner (Full) or a space member, leaving participant rows out."""
+	if is_contract_admin(user) or stored.owner == user:
+		return "Full"
+	space_level = space_access(stored.space, user) if stored.space else None
+	return SPACE_TO_CONTRACT.get(space_level)
+
+
 def contract_access(doc, user: str, stored=None) -> Access | None:
 	"""Highest of: admin or owner (Full), the user's participant rows, and the space level (all as stored)."""
 	if is_contract_admin(user):
 		return "Full"
 	stored = stored or stored_state(doc)
-	if stored.owner == user:
-		return "Full"
-	space_level = space_access(stored.space, user) if stored.space else None
-	return _max_access([SPACE_TO_CONTRACT.get(space_level)] + [p.get("access") for p in stored.participants if p.get("user") == user])
+	return _max_access([_staff_access(user, stored)] + [p.get("access") for p in stored.participants if p.get("user") == user])
 
 
 def _signature(rows, keys) -> list[tuple]:
@@ -195,6 +202,52 @@ def reject_standalone_child_save(doc) -> None:
 	/api/resource and frappe.client.save routes that would skip the parent's access checks."""
 	if not doc.flags.ignore_permissions:
 		frappe.throw(frappe._("Save the contract itself, not its rows."), frappe.PermissionError)
+
+
+FIELD_RANK = {"hidden": 0, "read": 1, "write": 2}
+
+
+def is_frozen(doc) -> bool:
+	"""Values lock once anyone has signed, so a later fill never changes what an earlier signer saw."""
+	return any(p.status == "Signed" for p in doc.participants)
+
+
+def _staff_field_access(doc, user: str | None) -> FieldAcc:
+	"""Edit or Full: write in Draft, read after. Any other staff access (e.g. space View): read."""
+	if not user:
+		return "hidden"
+	stored = stored_state(doc)
+	if contract_access(doc, user, stored) in ("Edit", "Full"):
+		return "write" if doc.status == "Draft" else "read"
+	return "read" if _staff_access(user, stored) else "hidden"
+
+
+def _participant_field_access(doc, row, keys) -> dict[str, FieldAcc]:
+	"""A role's grid row (no row = read), with write only in Draft or on their turn once Sent.
+	Without a role (shared): read, but hidden wherever any role is hidden."""
+	if not row.role_key:
+		hidden = {a.field_key for a in doc.field_access if a.access == "Hidden"}
+		return {k: "hidden" if k in hidden else "read" for k in keys}
+	may_write = doc.status == "Draft" or (doc.status == "Sent" and row.name in {p.name for p in current_turn(doc)})
+	grid = field_access_for(doc, row.role_key)
+	return {k: "read" if grid.get(k, "read") == "write" and not may_write else grid.get(k, "read") for k in keys}
+
+
+def field_access(doc, actor: Actor) -> dict[str, FieldAcc]:
+	"""Hidden / read / write per field for one actor: the best of their staff access and each of their participant rows.
+	Judged on the doc's own status and rows, so pass a contract loaded from the database, never a client-sent one."""
+	keys = [f.field_key for f in doc.fields]
+	if actor.participant:
+		base, rows = "hidden", [p for p in doc.participants if p.name == actor.participant]
+	else:
+		base, rows = _staff_field_access(doc, actor.user), [p for p in doc.participants if actor.user and p.user == actor.user]
+	result = dict.fromkeys(keys, base)
+	for row in rows:
+		for k, acc in _participant_field_access(doc, row, keys).items():
+			result[k] = max(result[k], acc, key=FIELD_RANK.__getitem__)
+	if is_frozen(doc):
+		return {k: "read" if acc == "write" else acc for k, acc in result.items()}
+	return result
 
 
 def _manages_contracts(space: str | None, user: str) -> bool:
