@@ -3,6 +3,9 @@
 
 from frappe.model.document import Document
 
+from possibleworks.contracts.access import reject_standalone_child_save
+
 
 class PossibleworksContractFieldAccess(Document):
-	pass
+	def validate(self):
+		reject_standalone_child_save(self)

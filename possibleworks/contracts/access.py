@@ -184,6 +184,14 @@ def check_contract_changes(doc, user: str | None = None) -> None:
 		frappe.throw(frappe._("Only someone with Full access can change who has access."), frappe.PermissionError)
 
 
+def reject_standalone_child_save(doc) -> None:
+	"""Call from every contract child's validate. Frappe runs a child's validate only on a standalone save
+	(Document.update_child_table just db_updates rows during a parent save), so this blocks the
+	/api/resource and frappe.client.save routes that would skip the parent's access checks."""
+	if not doc.flags.ignore_permissions:
+		frappe.throw(frappe._("Save the contract itself, not its rows."), frappe.PermissionError)
+
+
 def _manages_contracts(space: str | None, user: str) -> bool:
 	level = space_access(space, user) if space else None
 	return bool(level) and SPACE_RANK[level] >= SPACE_RANK["Manage contracts"]
