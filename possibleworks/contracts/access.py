@@ -5,7 +5,7 @@
 import frappe
 
 SPACE_RANK = {"View": 1, "Manage contracts": 2, "Link": 3, "Manage space": 4}
-ADMIN_ROLES = {"Contract Admin", "System Manager"}
+ADMIN_ROLES = {"Contract Admin"}
 MEMBER = "Contract Space Member"
 SPACE = "Contract Space"
 
