@@ -105,3 +105,28 @@ def space_query_conditions(user=None) -> str:
 	if not names:
 		return "1=0"
 	return f"`tab{SPACE}`.`name` in ({', '.join(frappe.db.escape(n) for n in names)})"
+
+
+TEMPLATE = "Possibleworks Contract Template"
+
+
+def template_has_permission(doc, ptype=None, user=None) -> bool:
+	"""Read needs View on the template's space; anything else needs Manage contracts (old space too on a move)."""
+	user = user or frappe.session.user
+	if is_contract_admin(user):
+		return True
+	needed = "View" if ptype in (None, "read", "select") else "Manage contracts"
+	spaces = {doc.get("space")}
+	if not doc.is_new() and needed != "View":
+		spaces.add(frappe.db.get_value(TEMPLATE, doc.name, "space"))
+	return all(s and (lv := space_access(s, user)) and SPACE_RANK[lv] >= SPACE_RANK[needed] for s in spaces)
+
+
+def template_query_conditions(user=None) -> str:
+	user = user or frappe.session.user
+	if is_contract_admin(user):
+		return ""
+	names = visible_spaces(user)
+	if not names:
+		return "1=0"
+	return f"`tab{TEMPLATE}`.`space` in ({', '.join(frappe.db.escape(n) for n in names)})"

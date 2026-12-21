@@ -101,11 +101,13 @@ doctype_list_js = {
 permission_query_conditions = {
 	"Onboarding Applicant": "possibleworks.onboarding.doctype.onboarding_applicant.onboarding_applicant.get_permission_query_conditions",
 	"Contract Space": "possibleworks.contracts.access.space_query_conditions",
+	"Possibleworks Contract Template": "possibleworks.contracts.access.template_query_conditions",
 }
 
 has_permission = {
 	"Onboarding Applicant": "possibleworks.onboarding.doctype.onboarding_applicant.onboarding_applicant.has_permission",
 	"Contract Space": "possibleworks.contracts.access.space_has_permission",
+	"Possibleworks Contract Template": "possibleworks.contracts.access.template_has_permission",
 }
 
 after_install = "possibleworks.setup.after_install.set_default_branding"
