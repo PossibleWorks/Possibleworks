@@ -97,14 +97,19 @@ def check_space_move(doc, user=None) -> None:
 		frappe.throw(frappe._("Not permitted to move this space there."), frappe.PermissionError)
 
 
-def space_query_conditions(user=None) -> str:
+def _in_visible_spaces(doctype: str, column: str, user: str | None) -> str:
+	"""SQL condition limiting `column` of `doctype` to the user's visible spaces (shared by spaces, templates, contracts)."""
 	user = user or frappe.session.user
 	if is_contract_admin(user):
 		return ""
 	names = visible_spaces(user)
 	if not names:
 		return "1=0"
-	return f"`tab{SPACE}`.`name` in ({', '.join(frappe.db.escape(n) for n in names)})"
+	return f"`tab{doctype}`.`{column}` in ({', '.join(frappe.db.escape(n) for n in names)})"
+
+
+def space_query_conditions(user=None) -> str:
+	return _in_visible_spaces(SPACE, "name", user)
 
 
 TEMPLATE = "Possibleworks Contract Template"
@@ -123,10 +128,4 @@ def template_has_permission(doc, ptype=None, user=None) -> bool:
 
 
 def template_query_conditions(user=None) -> str:
-	user = user or frappe.session.user
-	if is_contract_admin(user):
-		return ""
-	names = visible_spaces(user)
-	if not names:
-		return "1=0"
-	return f"`tab{TEMPLATE}`.`space` in ({', '.join(frappe.db.escape(n) for n in names)})"
+	return _in_visible_spaces(TEMPLATE, "space", user)

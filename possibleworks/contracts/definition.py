@@ -17,9 +17,9 @@ from possibleworks.contracts.render import extract_condition_keys, extract_field
 
 
 def check_definition(doc) -> None:
-	_check_unique(doc.parties, "party_key")
-	_check_unique(doc.roles, "role_key")
-	_check_unique(doc.fields, "field_key")
+	_check_unique(doc.parties, "party_key", _("party"))
+	_check_unique(doc.roles, "role_key", _("role"))
+	_check_unique(doc.fields, "field_key", _("field"))
 	for f in doc.fields:
 		validate_field_key(f.field_key)
 		validate_field_definition(f.fieldtype, f.options)
@@ -32,6 +32,9 @@ def check_definition(doc) -> None:
 			frappe.throw(_("Every signer needs a party"))
 		if r.party_key and r.party_key not in parties:
 			frappe.throw(_("Role {0} has an unknown party {1}").format(r.role_key, r.party_key))
+	for (field, role), n in Counter((a.field_key, a.role_key) for a in doc.field_access).items():
+		if n > 1:
+			frappe.throw(_("Duplicate access row for {0} and {1}").format(field, role))
 	for a in doc.field_access:
 		if a.field_key not in fields:
 			frappe.throw(_("Access refers to an unknown field {0}").format(a.field_key))
@@ -42,7 +45,9 @@ def check_definition(doc) -> None:
 	_check_signing_order(doc, roles)
 
 
-def _check_unique(rows, key: str) -> None:
+def _check_unique(rows, key: str, kind: str) -> None:
+	if not all((r.get(key) or "").strip() for r in rows):
+		frappe.throw(_("Key is required for every {0} row").format(kind))
 	for value, n in Counter(r.get(key) for r in rows).items():
 		if n > 1:
 			frappe.throw(_("Duplicate key {0}").format(value))
@@ -65,5 +70,5 @@ def _check_signing_order(doc, roles) -> None:
 	signers = [r for r in doc.roles if r.is_signer]
 	fillers = {a.role_key for a in doc.field_access if a.access == "Write"}
 	for r in signers:
-		if r.role_key in fillers and any(o.sign_order < r.sign_order for o in signers if o is not r):
+		if r.role_key in fillers and any(o.sign_order <= r.sign_order for o in signers if o is not r):
 			frappe.throw(_("{0} fills fields, so {0} must sign first").format(r.label))
