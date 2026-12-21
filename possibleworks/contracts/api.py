@@ -5,15 +5,21 @@ Thin: check the switch and access, delegate, return. Doc permissions come from h
 
 import frappe
 
+from typing import Literal
+
 from possibleworks.contracts import people
 from possibleworks.contracts.access import (
 	SPACE,
+	TEMPLATE,
 	can_create_contracts,
 	is_contract_admin,
 	require_contract_admin,
 	space_access_many,
 )
+from possibleworks.contracts.render import render
+from possibleworks.contracts.render_inputs import build_render_inputs
 from possibleworks.contracts.settings import get_settings, require_enabled
+from possibleworks.contracts.templates import save_template as _save_template, template_dict
 
 DATA_FIELD = "Contract Data Field"
 # Fields a browser may set. space_for is fixed once created (children must match their parent).
@@ -127,3 +133,47 @@ def set_contract_role(user: str, role: str | None = None) -> None:
 	require_enabled()
 	require_contract_admin()
 	people.set_role(user, role, frappe.session.user)
+
+
+@frappe.whitelist()
+def list_templates(space: str | None = None) -> list[dict]:
+	require_enabled()
+	return frappe.get_list(
+		TEMPLATE,
+		filters={"space": space} if space else {},
+		fields=["name", "title", "space", "modified"],
+		order_by="title asc",
+		limit_page_length=0,
+	)
+
+
+@frappe.whitelist()
+def get_template(name: str) -> dict:
+	require_enabled()
+	doc = frappe.get_doc(TEMPLATE, name)
+	doc.check_permission("read")
+	return template_dict(doc)
+
+
+@frappe.whitelist(methods=["POST"])
+def save_template(doc: dict | str) -> str:
+	require_enabled()
+	return _save_template(_parse_doc(doc))
+
+
+@frappe.whitelist(methods=["POST"])
+def delete_template(name: str) -> None:
+	require_enabled()
+	frappe.delete_doc(TEMPLATE, name)
+
+
+@frappe.whitelist()
+def preview(doctype: Literal["Possibleworks Contract Template", "Possibleworks Contract"], name: str, as_role: str | None = None) -> dict:
+	require_enabled()
+	if doctype not in ("Possibleworks Contract Template", "Possibleworks Contract"):
+		frappe.throw(frappe._("Cannot preview {0}.").format(doctype))
+	doc = frappe.get_doc(doctype, name)
+	doc.check_permission("read")
+	if as_role and as_role not in {r.role_key for r in doc.roles}:
+		frappe.throw(frappe._("Unknown role {0}.").format(as_role))
+	return {"html": render(doc.body_html, **build_render_inputs(doc, as_role=as_role))}
