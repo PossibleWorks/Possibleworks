@@ -27,6 +27,8 @@ def _participant_row(data, roles: dict) -> dict:
 		frappe.throw(_("Participant access must be one of {0}.").format(", ".join(ACCESS_LEVELS)))
 	row = {"access": access, **{k: data[k] for k in PERSON_KEYS if data.get(k)}}
 	if row.get("user"):
+		if frappe.db.get_value("User", row["user"], ["enabled", "user_type"]) != (1, "System User"):
+			frappe.throw(_("{0} is not an enabled staff user. Add them by email instead.").format(row["user"]))
 		row["is_staff"] = 1
 	elif row.get("email") and row.get("full_name"):
 		validate_email_address(row["email"], throw=True)

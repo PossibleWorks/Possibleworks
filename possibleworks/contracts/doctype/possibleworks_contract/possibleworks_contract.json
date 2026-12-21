@@ -216,6 +216,13 @@
    "print": 1
   },
   {
+   "role": "Desk User",
+   "read": 1,
+   "write": 1,
+   "email": 1,
+   "print": 1
+  },
+  {
    "role": "Contract User",
    "read": 1,
    "write": 1,

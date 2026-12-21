@@ -4,6 +4,8 @@
 
 import frappe
 
+from possibleworks.contracts.types import Access
+
 SPACE_RANK = {"View": 1, "Manage contracts": 2, "Link": 3, "Manage space": 4}
 ADMIN_ROLES = {"Contract Admin", "System Manager"}
 MEMBER = "Contract Space Member"
@@ -114,6 +116,7 @@ def space_query_conditions(user=None) -> str:
 
 TEMPLATE = "Possibleworks Contract Template"
 CONTRACT = "Possibleworks Contract"
+PARTICIPANT = "Possibleworks Contract Participant"
 PREVIEWABLE = (TEMPLATE, CONTRACT)
 ACCESS_RANK = {"View": 1, "Fill": 2, "Edit": 3, "Full": 4}
 # What each space level grants on the contracts inside that space.
@@ -140,12 +143,45 @@ def _max_access(levels) -> str | None:
 	return max((a for a in levels if a in ACCESS_RANK), key=ACCESS_RANK.__getitem__, default=None)
 
 
-def contract_access(doc, user: str) -> str | None:
-	"""Highest of: admin or owner (Full), the user's participant rows, and the space level."""
-	if is_contract_admin(user) or doc.owner == user:
+# Participant columns that decide who can do what; changing any of them needs Full.
+PARTICIPANT_KEYS = ("user", "email", "access", "role_key", "is_signer", "sign_order")
+
+
+def _stored(doc):
+	"""(owner, space, participant rows) as saved. A client-sent doc is never trusted for access to an existing contract."""
+	if doc.is_new():
+		return doc.owner, doc.get("space"), doc.get("participants") or []
+	owner, space = frappe.db.get_value(CONTRACT, doc.name, ["owner", "space"])
+	rows = frappe.get_all(PARTICIPANT, filters={"parent": doc.name, "parenttype": CONTRACT},
+		fields=list(PARTICIPANT_KEYS), order_by="idx")
+	return owner, space, rows
+
+
+def contract_access(doc, user: str) -> Access | None:
+	"""Highest of: admin or owner (Full), the user's participant rows, and the space level (all as stored)."""
+	if is_contract_admin(user):
 		return "Full"
-	space_level = space_access(doc.space, user) if doc.get("space") else None
-	return _max_access([SPACE_TO_CONTRACT.get(space_level)] + [p.access for p in doc.get("participants") or [] if p.user == user])
+	owner, space, rows = _stored(doc)
+	if owner == user:
+		return "Full"
+	space_level = space_access(space, user) if space else None
+	return _max_access([SPACE_TO_CONTRACT.get(space_level)] + [p.get("access") for p in rows if p.get("user") == user])
+
+
+def _signature(rows) -> list[tuple]:
+	return sorted(tuple(str(r.get(k) or "") for k in PARTICIPANT_KEYS) for r in rows)
+
+
+def check_contract_changes(doc, user: str | None = None) -> None:
+	"""Called first in validate: only admins change the owner; only Full changes who has access."""
+	user = user or frappe.session.user
+	if doc.is_new() or doc.flags.ignore_permissions or is_contract_admin(user):
+		return
+	owner, _space, rows = _stored(doc)
+	if doc.owner != owner:
+		frappe.throw(frappe._("Only a Contract Admin can change the owner."), frappe.PermissionError)
+	if _signature(doc.participants) != _signature(rows) and contract_access(doc, user) != "Full":
+		frappe.throw(frappe._("Only someone with Full access can change who has access."), frappe.PermissionError)
 
 
 def _manages_contracts(space: str | None, user: str) -> bool:
@@ -164,9 +200,10 @@ def contract_has_permission(doc, ptype=None, user=None) -> bool:
 	level = contract_access(doc, user)
 	if not level or ACCESS_RANK[level] < ACCESS_RANK[needed]:
 		return False
+	if needed == "View":
+		return True
 	old_space = frappe.db.get_value(CONTRACT, doc.name, "space")
-	return needed == "View" or old_space == doc.get("space") or (
-		_manages_contracts(old_space, user) and _manages_contracts(doc.get("space"), user))
+	return old_space == doc.get("space") or (_manages_contracts(old_space, user) and _manages_contracts(doc.get("space"), user))
 
 
 def contract_query_conditions(user=None) -> str:
@@ -177,7 +214,7 @@ def contract_query_conditions(user=None) -> str:
 		return ""
 	parts = [
 		f"`tab{CONTRACT}`.`owner` = {frappe.db.escape(user)}",
-		f"exists (select 1 from `tabPossibleworks Contract Participant` p where p.parent = `tab{CONTRACT}`.`name` "
+		f"exists (select 1 from `tab{PARTICIPANT}` p where p.parent = `tab{CONTRACT}`.`name` "
 		f"and p.parenttype = {frappe.db.escape(CONTRACT)} and p.user = {frappe.db.escape(user)})",
 	]
 	if in_space != "1=0":
