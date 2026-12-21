@@ -1,0 +1,38 @@
+{
+ "actions": [],
+ "creation": "2026-12-21 00:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "linked_contract",
+  "relation"
+ ],
+ "fields": [
+  {
+   "fieldname": "linked_contract",
+   "fieldtype": "Link",
+   "label": "Linked Contract",
+   "options": "Possibleworks Contract",
+   "reqd": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "relation",
+   "fieldtype": "Select",
+   "label": "Relation",
+   "options": "Amends\nAmended by\nRenews\nRelated",
+   "default": "Related",
+   "reqd": 1,
+   "in_list_view": 1
+  }
+ ],
+ "links": [],
+ "module": "Contracts",
+ "name": "Possibleworks Contract Link",
+ "owner": "Administrator",
+ "modified": "2026-12-21 00:00:00.000000",
+ "modified_by": "Administrator",
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "istable": 1
+}

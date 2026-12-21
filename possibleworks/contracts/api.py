@@ -7,7 +7,7 @@ from typing import Literal
 
 import frappe
 
-from possibleworks.contracts import people
+from possibleworks.contracts import creation, people
 from possibleworks.contracts.access import (
 	PREVIEWABLE,
 	SPACE,
@@ -178,3 +178,15 @@ def preview(doctype: Literal["Possibleworks Contract Template", "Possibleworks C
 	if as_role and as_role not in {r.role_key for r in doc.roles}:
 		frappe.throw(frappe._("Unknown role {0}.").format(as_role))
 	return {"html": render(doc.body_html, **build_render_inputs(doc, as_role=as_role))}
+
+
+@frappe.whitelist(methods=["POST"])
+def create_contract_from_template(template: str, space: str, title: str, participants: list | str | None = None) -> str:
+	require_enabled()
+	return creation.create_from_template(template, space, title, frappe.parse_json(participants) or [])
+
+
+@frappe.whitelist(methods=["POST"])
+def create_blank_contract(space: str, title: str) -> str:
+	require_enabled()
+	return creation.create_blank(space, title)

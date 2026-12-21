@@ -1,0 +1,45 @@
+{
+ "actions": [],
+ "creation": "2026-12-21 00:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "field_key",
+  "role_key",
+  "access"
+ ],
+ "fields": [
+  {
+   "fieldname": "field_key",
+   "fieldtype": "Data",
+   "label": "Field Key",
+   "reqd": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "role_key",
+   "fieldtype": "Data",
+   "label": "Role Key",
+   "reqd": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "access",
+   "fieldtype": "Select",
+   "label": "Access",
+   "options": "Hidden\nRead\nWrite",
+   "default": "Read",
+   "reqd": 1,
+   "in_list_view": 1
+  }
+ ],
+ "links": [],
+ "module": "Contracts",
+ "name": "Possibleworks Contract Field Access",
+ "owner": "Administrator",
+ "modified": "2026-12-21 00:00:00.000000",
+ "modified_by": "Administrator",
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "istable": 1
+}

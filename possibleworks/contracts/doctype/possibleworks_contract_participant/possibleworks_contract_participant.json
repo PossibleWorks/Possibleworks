@@ -1,0 +1,200 @@
+{
+ "actions": [],
+ "creation": "2026-12-21 00:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "role_key",
+  "party_key",
+  "user",
+  "is_staff",
+  "full_name",
+  "email",
+  "mobile",
+  "access",
+  "is_signer",
+  "sign_order",
+  "signature_method",
+  "status",
+  "signed_on",
+  "signed_ip",
+  "user_agent",
+  "signature_file",
+  "signed_content_hash",
+  "token_hash",
+  "replaced_token_hash",
+  "token_expires_on",
+  "link_sent_on",
+  "otp_hash",
+  "otp_expires_on",
+  "otp_attempts",
+  "otp_window_start",
+  "otp_send_count",
+  "last_reminded_on"
+ ],
+ "fields": [
+  {
+   "fieldname": "role_key",
+   "fieldtype": "Data",
+   "label": "Role Key",
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "party_key",
+   "fieldtype": "Data",
+   "label": "Party Key"
+  },
+  {
+   "fieldname": "user",
+   "fieldtype": "Link",
+   "label": "User",
+   "options": "User",
+   "ignore_user_permissions": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "is_staff",
+   "fieldtype": "Check",
+   "label": "Is Staff",
+   "default": "0"
+  },
+  {
+   "fieldname": "full_name",
+   "fieldtype": "Data",
+   "label": "Full Name",
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "email",
+   "fieldtype": "Data",
+   "label": "Email",
+   "options": "Email"
+  },
+  {
+   "fieldname": "mobile",
+   "fieldtype": "Data",
+   "label": "Mobile"
+  },
+  {
+   "fieldname": "access",
+   "fieldtype": "Select",
+   "label": "Access",
+   "options": "View\nFill\nEdit\nFull",
+   "default": "View",
+   "reqd": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "is_signer",
+   "fieldtype": "Check",
+   "label": "Is Signer",
+   "default": "0"
+  },
+  {
+   "fieldname": "sign_order",
+   "fieldtype": "Int",
+   "label": "Sign Order",
+   "default": "1"
+  },
+  {
+   "fieldname": "signature_method",
+   "fieldtype": "Select",
+   "label": "Signature Method",
+   "options": "\nClick\nDraw\nSMS"
+  },
+  {
+   "fieldname": "status",
+   "fieldtype": "Select",
+   "label": "Status",
+   "options": "Pending\nViewed\nSigned\nDeclined",
+   "default": "Pending",
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "signed_on",
+   "fieldtype": "Datetime",
+   "label": "Signed On"
+  },
+  {
+   "fieldname": "signed_ip",
+   "fieldtype": "Data",
+   "label": "Signed Ip"
+  },
+  {
+   "fieldname": "user_agent",
+   "fieldtype": "Small Text",
+   "label": "User Agent"
+  },
+  {
+   "fieldname": "signature_file",
+   "fieldtype": "Data",
+   "label": "Signature File"
+  },
+  {
+   "fieldname": "signed_content_hash",
+   "fieldtype": "Data",
+   "label": "Signed Content Hash"
+  },
+  {
+   "fieldname": "token_hash",
+   "fieldtype": "Data",
+   "label": "Token Hash"
+  },
+  {
+   "fieldname": "replaced_token_hash",
+   "fieldtype": "Data",
+   "label": "Replaced Token Hash"
+  },
+  {
+   "fieldname": "token_expires_on",
+   "fieldtype": "Datetime",
+   "label": "Token Expires On"
+  },
+  {
+   "fieldname": "link_sent_on",
+   "fieldtype": "Datetime",
+   "label": "Link Sent On"
+  },
+  {
+   "fieldname": "otp_hash",
+   "fieldtype": "Data",
+   "label": "Otp Hash"
+  },
+  {
+   "fieldname": "otp_expires_on",
+   "fieldtype": "Datetime",
+   "label": "Otp Expires On"
+  },
+  {
+   "fieldname": "otp_attempts",
+   "fieldtype": "Int",
+   "label": "Otp Attempts",
+   "default": "0"
+  },
+  {
+   "fieldname": "otp_window_start",
+   "fieldtype": "Datetime",
+   "label": "Otp Window Start"
+  },
+  {
+   "fieldname": "otp_send_count",
+   "fieldtype": "Int",
+   "label": "Otp Send Count",
+   "default": "0"
+  },
+  {
+   "fieldname": "last_reminded_on",
+   "fieldtype": "Datetime",
+   "label": "Last Reminded On"
+  }
+ ],
+ "links": [],
+ "module": "Contracts",
+ "name": "Possibleworks Contract Participant",
+ "owner": "Administrator",
+ "modified": "2026-12-21 00:00:00.000000",
+ "modified_by": "Administrator",
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "istable": 1
+}
