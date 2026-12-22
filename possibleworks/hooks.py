@@ -116,6 +116,7 @@ has_permission = {
 	"Possibleworks Contract Version": "possibleworks.contracts.access.version_has_permission",
 	"Possibleworks Contract Activity": "possibleworks.contracts.access.activity_has_permission",
 	"Possibleworks Contract Task": "possibleworks.contracts.access.task_has_permission",
+	"Contract Data Field": "possibleworks.contracts.access.data_field_has_permission",
 }
 
 after_install = "possibleworks.setup.after_install.set_default_branding"
@@ -145,6 +146,7 @@ ignore_links_on_delete = ["Possibleworks Contract Version", "Possibleworks Contr
 
 doc_events = {
 	"Possibleworks Contract": {"on_update": "possibleworks.contracts.events.on_contract_update"},
+	"DocShare": {"validate": "possibleworks.contracts.access.refuse_contract_docshare"},
 	"Leave Application": {
 		"before_validate": "possibleworks.request_overlap.validate_no_attendance_request_overlap",
 		"validate": "possibleworks.leave_application.validate_custom_attachments_required",

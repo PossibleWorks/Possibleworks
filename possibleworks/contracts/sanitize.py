@@ -86,3 +86,10 @@ def sanitize(html: str | None) -> str:
 		strip=True,
 		strip_comments=True,
 	).strip()
+
+
+def sanitize_changed_body(doc) -> None:
+	"""From the contract's and template's validate, so every save path (API, REST, desk) stores a cleaned body. Frappe's
+	own XSS filter skips a body that parses as JSON. An unchanged body is already clean (cleaning is idempotent)."""
+	if doc.body_html and (doc.is_new() or doc.has_value_changed("body_html")):
+		doc.body_html = sanitize(doc.body_html)

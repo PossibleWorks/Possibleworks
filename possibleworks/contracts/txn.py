@@ -21,7 +21,9 @@ def fresh_read_committed() -> None:
 	SET, begin. The request's later commit starts a REPEATABLE READ transaction again."""
 	if frappe.flags.in_test:
 		return  # IntegrationTestCase rolls each test back; a commit here would keep the test's data
-	frappe.db.commit()  # a write method has written nothing yet: this only ends the old read view
+	if frappe.db.transaction_writes:  # the commit below would end the request's atomicity
+		frappe.throw(frappe._("A fresh read must come before any write in the request."))
+	frappe.db.commit()  # nothing written yet (checked above): this only ends the old read view
 	frappe.db.sql("rollback")  # the empty transaction commit() began
 	frappe.db.sql("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
 	frappe.db.begin()

@@ -55,8 +55,9 @@ def _grant_rows(user: str | None = None) -> list[tuple]:
 
 
 def _grants(user: str) -> list[tuple[int, int, str]]:
-	"""(lft, rgt, access) of every space the user is a direct member of."""
-	return _cached(("grants", user), lambda: [g[:3] for g in _grant_rows(user)])
+	"""(lft, rgt, access) of every space the user is a direct member of; none without a Contracts role (removing the
+	role removes space access; participant rows still work)."""
+	return _cached(("grants", user), lambda: [g[:3] for g in _grant_rows(user)] if has_contracts_role(user) else [])
 
 
 def _level(lft: int, rgt: int, grants) -> str | None:
@@ -243,7 +244,7 @@ def _max_access(levels) -> str | None:
 
 
 # Participant columns that decide who can do what; changing any of them needs Full.
-PARTICIPANT_KEYS = ("user", "email", "access", "role_key", "is_signer", "sign_order")
+PARTICIPANT_KEYS = ("user", "email", "access", "role_key", "is_signer", "sign_order", "signature_method")
 FIELD_ACCESS_KEYS = ("field_key", "role_key", "access")
 # Set only by server flows (send, sign, remind), which save with ignore_permissions; a client save never changes them.
 LOCKED_CONTRACT_KEYS = ("status", "sent_on", "expires_on", "completed_on", "content_hash", "signed_pdf", "pdf_hash",
@@ -314,13 +315,17 @@ def _check_locked_columns(doc, stored) -> None:
 		frappe.throw(frappe._("Status, sending and signing details change only through their own actions."), frappe.PermissionError)
 
 
-# Who a participant row is; fixed once that person has started signing (viewed, signed or declined).
+# Who a participant row is; fixed once that person has started signing (viewed, signed or declined), and for every
+# signer once the contract is sent (their link and code already went to that email and mobile).
 SIGNING_PERSON_KEYS = ("user", "email", "full_name", "mobile", "role_key")
 
 
 def _check_signing_people(doc, stored) -> None:
-	"""A row whose stored status is past Pending keeps its person, so a signature never moves to someone else."""
-	started = {p.name: p for p in (stored.participants if stored else []) if (p.get("status") or "Pending") != "Pending"}
+	"""A row whose stored status is past Pending, or a signer of a sent contract, keeps its person, so a signature
+	never moves to someone else."""
+	sent = bool(stored) and stored.status not in EDITABLE_STATUSES
+	started = {p.name: p for p in (stored.participants if stored else [])
+		if (p.get("status") or "Pending") != "Pending" or (sent and cint(p.get("is_signer")))}
 	for row in doc.participants:
 		old = started.get(row.name)
 		if old and any((row.get(k) or "") != (old.get(k) or "") for k in SIGNING_PERSON_KEYS):
@@ -452,8 +457,11 @@ def can_link(name: str, user: str) -> bool:
 
 
 def contract_has_permission(doc, ptype=None, user=None) -> bool:
-	"""Create needs Manage contracts on the space; read View; write Edit; the rest Full. A move needs Manage contracts on both spaces."""
+	"""Create needs Manage contracts on the space; read View; write Edit; the rest Full. A move needs Manage contracts on both spaces.
+	Never Frappe's own share: participant rows are the only way to share a contract."""
 	user = user or frappe.session.user
+	if ptype == "share":
+		return False
 	if is_contract_admin(user):
 		return True
 	if doc.is_new():
@@ -487,6 +495,30 @@ def contract_query_conditions(user=None, min_access: Access = "View") -> str:
 		parts.append(in_space)
 	return "(" + " or ".join(parts) + ")"
 
+
+
+def refuse_contract_docshare(doc, method=None) -> None:
+	"""DocShare validate (hooks.py): Frappe ORs a user's DocShares into list conditions, so none may exist for a contract."""
+	if doc.share_doctype == CONTRACT:
+		frappe.throw(frappe._("Share a contract from the contract itself."))
+
+
+def readable_restricted(doc, user: str) -> list[tuple]:
+	"""(row, fieldname, value) of the permlevel 1 columns `user` may read on a stored contract: values of fields not
+	hidden from them, and the private note for its owner. The doctype JSON puts values and the note at permlevel 1
+	and signing secrets (token, code, IP) at permlevel 2, with no role reading either, so Frappe's list and report
+	reads never return them and a document read (the controller) puts back only these."""
+	visible = field_access(doc, Actor(user=user))
+	out = [(f, "value", f.value) for f in doc.fields if visible.get(f.field_key, "hidden") != "hidden"]
+	if doc.owner == user:
+		out.append((doc, "private_note", doc.private_note))
+	return out
+
+
+def data_field_has_permission(doc, ptype=None, user=None) -> bool:
+	"""The field library (hooks.py): any Contracts role reads it; only a Contract Admin changes it."""
+	user = user or frappe.session.user
+	return has_contracts_role(user) if ptype in (None, "read", "select", "report") else is_contract_admin(user)
 
 
 def reaches_as_staff(rows, user: str) -> set[str]:

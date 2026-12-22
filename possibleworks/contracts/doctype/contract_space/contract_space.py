@@ -13,6 +13,8 @@ class ContractSpace(NestedSet):
 
 	def validate(self):
 		check_space_move(self)
+		if "%" in (self.space_name or ""):  # frappe.db.escape doubles a % in the raw permission conditions
+			frappe.throw(_("A space name can't contain %."))
 		if self.parent_contract_space:
 			parent_for = frappe.db.get_value("Contract Space", self.parent_contract_space, "space_for")
 			if parent_for != self.space_for:

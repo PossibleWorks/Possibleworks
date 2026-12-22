@@ -71,7 +71,9 @@ def drop_links_to(name: str, actor: Actor) -> None:
 	never touches their status or versions). The caller checked it may delete `name`."""
 	rows = frappe.get_all(LINK, filters={"parenttype": CONTRACT, "linked_contract": name, "parent": ["!=", name]},
 		fields=["parent", "relation"], order_by="parent asc")
-	for row in rows:  # in name order, like _lock, so two deletes can't deadlock each other
+	# In name order, like _lock. Two deletes of drafts linking to each other can still deadlock (each already holds its
+	# own row); MariaDB then rolls one back and that user retries.
+	for row in rows:
 		frappe.db.get_value(CONTRACT, row.parent, "name", for_update=True)
 	for row in rows:
 		frappe.db.delete(LINK, {"parenttype": CONTRACT, "parent": row.parent, "linked_contract": name})

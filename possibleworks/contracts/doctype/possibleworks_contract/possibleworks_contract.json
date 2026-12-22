@@ -133,6 +133,7 @@
   },
   {
    "fieldname": "private_note",
+   "permlevel": 1,
    "fieldtype": "Small Text",
    "label": "Private Note"
   },
@@ -193,7 +194,7 @@
  "module": "Contracts",
  "name": "Possibleworks Contract",
  "owner": "Administrator",
- "modified": "2026-12-22 00:00:00.000000",
+ "modified": "2026-12-22 23:00:00.000000",
  "modified_by": "Administrator",
  "sort_field": "creation",
  "sort_order": "DESC",
@@ -236,6 +237,26 @@
    "create": 1,
    "delete": 1,
    "report": 1
+  },
+  {
+   "role": "System Manager",
+   "permlevel": 1,
+   "write": 1
+  },
+  {
+   "role": "Contract Admin",
+   "permlevel": 1,
+   "write": 1
+  },
+  {
+   "role": "Desk User",
+   "permlevel": 1,
+   "write": 1
+  },
+  {
+   "role": "Contract User",
+   "permlevel": 1,
+   "write": 1
   }
  ],
  "autoname": "PWC-.YYYY.-.#####",

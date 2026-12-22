@@ -30,13 +30,15 @@ def collect_due_notifications(today: str | None = None) -> dict:
 	now = get_datetime(today) if today else now_datetime()
 	day = getdate(now)
 	items = []
-	for name in frappe.get_all(CONTRACT, filters={"status": "Sent"}, pluck="name"):
+	# Each pass locks in name order, like links._lock, so it doesn't cross a link or unlink in the opposite order.
+	for name in frappe.get_all(CONTRACT, filters={"status": "Sent"}, pluck="name", order_by="name asc"):
 		items += _each(name, _sweep_sent, day, now)
 	late = {"status": "Completed", "signed_pdf": ["is", "set"], "completed_notice_sent_on": ["is", "not set"]}
-	for name in frappe.get_all(CONTRACT, filters=late, pluck="name"):
+	for name in frappe.get_all(CONTRACT, filters=late, pluck="name", order_by="name asc"):
 		items += _each(name, _late_copy, day, now)
 	renewals = frappe.get_all(TASK, filters={"task_type": "Renewal reminder", "status": "Open", "due_on": ["is", "set"],
-		"last_alerted_on": ["is", "not set"]}, fields=["name", "possibleworks_contract", "due_on", "remind_days_before"])
+		"last_alerted_on": ["is", "not set"]}, fields=["name", "possibleworks_contract", "due_on", "remind_days_before"],
+		order_by="possibleworks_contract asc, name asc")
 	for task in renewals:
 		if getdate(add_days(task.due_on, -cint(task.remind_days_before))) <= day:
 			items += _each(task.possibleworks_contract, partial(_renewal, task.name), day, now)
