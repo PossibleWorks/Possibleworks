@@ -76,4 +76,4 @@ def save_draft(name: str, actor: Actor, body_html: str, modified: str, title: st
 		by = get_fullname(frappe.db.get_value(CONTRACT, name, "modified_by"))
 		frappe.throw(_("{0} saved a newer version. Reload to continue.").format(by), StaleDraftError)
 	# body_html is the cleaned copy as stored, so the page can tell its own save from someone else's.
-	return {"modified": str(doc.modified), "body_html": doc.body_html, "notify": doc.flags.notify or []}
+	return {"modified": str(doc.modified), "body_html": doc.body_html, "status": doc.status, "notify": doc.flags.notify or []}
