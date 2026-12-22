@@ -46,8 +46,10 @@ def _layout_attrs(tag) -> set[str]:
 
 
 def _allow_attr(tag: str, name: str, value: str) -> bool:
-	if name in PLAIN_ATTRS or name in LAYOUT_VALUES:  # layout values were checked in _prune
+	if name in PLAIN_ATTRS:
 		return True
+	if name in LAYOUT_VALUES:  # _prune also drops them from the wrong element
+		return value in LAYOUT_VALUES[name]
 	if name == "href":
 		return tag == "a" and _HREF.match(value.strip()) is not None
 	return name == "src" and tag == "img" and is_file_url(value)
