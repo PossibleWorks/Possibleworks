@@ -8,7 +8,7 @@ import re
 
 import frappe
 from frappe import _
-from frappe.utils import cint, get_fullname
+from frappe.utils import cint, get_fullname, getdate
 
 from possibleworks.contracts.access import (
 	ACTIVITY,
@@ -16,7 +16,9 @@ from possibleworks.contracts.access import (
 	PARTICIPANT,
 	SPACE,
 	TASK,
+	cached_space_reads,
 	contract_can,
+	contract_query_conditions,
 	field_access,
 	reaches_as_staff,
 )
@@ -26,12 +28,18 @@ from possibleworks.contracts.types import Actor
 PARTY = "Possibleworks Contract Party"
 FIELD_VALUE = "Possibleworks Contract Field Value"
 FIELD_ACCESS = "Possibleworks Contract Field Access"
+DATA_FIELD = "Contract Data Field"
 FIELD_PREFIX = "field:"
 FIELD_KEY = re.compile(r"^[a-z][a-z0-9_]{0,139}$")
 # Contract columns a filter may use (plus party and field:<key>).
 FILTER_COLUMNS = ("status", "owner", "sent_on", "completed_on", "expires_on")
 OPERATORS = {"equals": "=", "contains": "like", "before": "<", "after": ">"}
 TEXT_OPERATORS = ("equals", "contains")
+DATE_OPERATORS = ("equals", "before", "after")
+DATE_COLUMNS = ("expires_on",)
+DATETIME_COLUMNS = ("sent_on", "completed_on")
+# Party and owner-name lookups start at this many characters (one letter matches nearly everything).
+MIN_NAME_SEARCH = 2
 # Columns a caller may add (plus field:<key>); every row always carries ROW_KEYS.
 COLUMNS = ("parties",)
 ROW_KEYS = ["name", "title", "status", "space", "owner", "modified", "sent_on", "completed_on", "expires_on", "source_pdf"]
@@ -46,9 +54,15 @@ def _field_key(name: str) -> str | None:
 	if not name.startswith(FIELD_PREFIX):
 		return None
 	key = name[len(FIELD_PREFIX):]
-	if not FIELD_KEY.match(key):
+	if not FIELD_KEY.match(key) or not _known_field(key):
 		frappe.throw(_("Unknown field {0}.").format(key))
 	return key
+
+
+def _known_field(key: str) -> bool:
+	"""In the field library, or on some contract (a contract keeps its fields after a library field is removed)."""
+	return bool(frappe.db.exists(DATA_FIELD, {"field_key": key})
+		or frappe.db.exists(FIELD_VALUE, {"parenttype": CONTRACT, "field_key": key}))
 
 
 def _check_filter(f) -> tuple[str, str, str]:
@@ -57,7 +71,8 @@ def _check_filter(f) -> tuple[str, str, str]:
 	field, op, value = f.get("field"), f.get("op"), f.get("value")
 	if not isinstance(field, str) or not (field in FILTER_COLUMNS or field == "party" or field.startswith(FIELD_PREFIX)):
 		frappe.throw(_("Cannot filter on {0}.").format(field))
-	if op not in OPERATORS or (field == "party" and op not in TEXT_OPERATORS):
+	dated = field in DATE_COLUMNS + DATETIME_COLUMNS
+	if op not in OPERATORS or (field == "party" and op not in TEXT_OPERATORS) or (dated and op not in DATE_OPERATORS):
 		frappe.throw(_("Cannot filter {0} with {1}.").format(field, op))
 	if not isinstance(value, str | int | float) or isinstance(value, bool) or not str(value).strip() or len(str(value)) > MAX_VALUE:
 		frappe.throw(_("A filter needs a value of at most {0} characters.").format(MAX_VALUE))
@@ -76,43 +91,74 @@ def _check_columns(columns) -> list[str]:
 # ---- Building the query ----
 
 def _like(value: str) -> str:
-	return f"%{value}%"
+	"""A LIKE pattern for "contains": the user's own % and _ match only themselves."""
+	return "%" + value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
 
 
 def _condition(op: str, value: str) -> list:
 	return [OPERATORS[op], _like(value) if op == "contains" else value]
 
 
-def _party_names(op: str, value: str) -> list[str]:
-	"""Contracts with a party whose legal name matches (any contract: the page query still applies permissions)."""
-	return frappe.get_all(PARTY, filters={"parenttype": CONTRACT, "legal_name": _condition(op, value)}, pluck="parent",
-		distinct=True)
+def _date_conditions(field: str, op: str, value: str) -> list[list]:
+	"""A date filter on a Date or Datetime column: equals is the whole day, after is after that day, before is before it."""
+	try:
+		day = getdate(value)
+	except Exception:
+		day = None
+	if not day:
+		frappe.throw(_("{0} needs a date, not {1}.").format(field, value))
+	# Frappe compares an unset date as the earliest one, so "before" would match every contract without one.
+	is_set = [field, "is", "set"]
+	if field in DATE_COLUMNS:
+		return [[field, OPERATORS[op], day], is_set]
+	start, end = f"{day} 00:00:00", f"{day} 23:59:59.999999"
+	return {"equals": [[field, ">=", start], [field, "<=", end]], "after": [[field, ">", end]],
+		"before": [[field, "<", start], is_set]}[op]
+
+
+def _readable_parents(child: str, where: str, args: tuple, user: str) -> list[str]:
+	"""Contracts the user can read with a `child` row matching `where`: the permission conditions are in the same
+	query, so the result is never larger than what the user could list anyway."""
+	cond = contract_query_conditions(user)
+	return [r[0] for r in frappe.db.sql(
+		f"""select distinct child.parent from `tab{child}` child join `tab{CONTRACT}` on `tab{CONTRACT}`.name = child.parent
+		where child.parenttype = %s and ({where}){f" and {cond}" if cond else ""}""", (CONTRACT, *args))]
+
+
+def _party_names(op: str, value: str, user: str) -> list[str]:
+	arg = _like(value) if op == "contains" else value
+	return _readable_parents(PARTY, f"child.legal_name {OPERATORS[op]} %s", (arg,), user)
 
 
 def _field_names(key: str, op: str, value: str, user: str) -> list[str]:
 	"""Contracts whose field `key` matches and is not hidden from `user`, so a filter never reveals a hidden value.
 	Dates are stored as ISO text, so before/after compare as text; a number value compares as a number."""
-	column = "value"
+	column = "child.value"
 	try:
 		float(value)
 		if op in ("before", "after"):
-			column = "cast(value as decimal(30, 6))"
+			column = "cast(child.value as decimal(30, 6))"
 	except ValueError:
 		pass
 	arg = _like(value) if op == "contains" else value
-	names = [r[0] for r in frappe.db.sql(
-		f"""select distinct parent from `tab{FIELD_VALUE}` where parenttype = %s and field_key = %s
-		and coalesce(value, '') != '' and {column} {OPERATORS[op]} %s""", (CONTRACT, key, arg))]
+	names = _readable_parents(FIELD_VALUE, f"child.field_key = %s and coalesce(child.value, '') != '' and {column} {OPERATORS[op]} %s",
+		(key, arg), user)
 	return _visible_field(names, key, user)
 
 
 def _visible_field(names: list[str], key: str, user: str) -> list[str]:
+	"""Staff (admin, owner, space) read every field; the rest read the contract only through their own participant
+	rows, so only those few contracts are loaded to check the field's access."""
 	if not names:
 		return []
 	rows = frappe.get_all(CONTRACT, filters={"name": ["in", names]}, fields=["name", "owner", "space"])
 	staff = reaches_as_staff(rows, user)
-	others = load_rows([r.name for r in rows if r.name not in staff])
-	return [*staff, *(n for n, doc in others.items() if field_access(doc, Actor(user=user)).get(key, "hidden") != "hidden")]
+	others = [r.name for r in rows if r.name not in staff]
+	if others:
+		others = frappe.get_all(PARTICIPANT, filters={"parenttype": CONTRACT, "parent": ["in", others], "user": user},
+			pluck="parent", distinct=True)
+	loaded = load_rows(others)
+	return [*staff, *(n for n, doc in loaded.items() if field_access(doc, Actor(user=user)).get(key, "hidden") != "hidden")]
 
 
 def _filters(space: str | None, filters: list, user: str) -> list | None:
@@ -128,26 +174,29 @@ def _filters(space: str | None, filters: list, user: str) -> list | None:
 	for f in filters:
 		field, op, value = _check_filter(f)
 		if field == "party" or (key := _field_key(field)):
-			names = _party_names(op, value) if field == "party" else _field_names(key, op, value, user)
+			names = _party_names(op, value, user) if field == "party" else _field_names(key, op, value, user)
 			if not names:
 				return None
 			out.append(["name", "in", names])
+		elif field in DATE_COLUMNS + DATETIME_COLUMNS:
+			out.extend(_date_conditions(field, op, value))
 		else:
 			out.append([field, *_condition(op, value)])
 	return out
 
 
-def _search(search: str | None) -> list | None:
+def _search(search: str | None, user: str) -> list | None:
 	"""Title, number, owner (email or name) or a party's legal name contains the text."""
 	text = (search or "").strip()[:MAX_VALUE]
 	if not text:
 		return None
 	like = ["like", _like(text)]
 	ors = [["title", *like], ["name", *like], ["owner", *like]]
-	for names, column in ((_party_names("contains", text), "name"),
-			(frappe.get_all("User", filters={"full_name": like}, pluck="name"), "owner")):
-		if names:
-			ors.append([column, "in", names])
+	if len(text) >= MIN_NAME_SEARCH:
+		for names, column in ((_party_names("contains", text, user), "name"),
+				(frappe.get_all("User", filters={"full_name": like}, pluck="name"), "owner")):
+			if names:
+				ors.append([column, "in", names])
 	return ors
 
 
@@ -203,6 +252,11 @@ def _row(doc, user: str, columns: list[str], parties: dict, spaces: dict) -> dic
 def list_contracts(user: str, space: str | None = None, filters: list | None = None, search: str | None = None,
 		columns: list | None = None, page: int = 0, page_size: int = 50) -> dict:
 	"""{rows, total}: newest change first. Rows and total come from the same permission-filtered query."""
+	with cached_space_reads():
+		return _list_contracts(user, space, filters, search, columns, page, page_size)
+
+
+def _list_contracts(user, space, filters, search, columns, page, page_size) -> dict:
 	columns = _check_columns(columns or [])
 	page, page_size = max(cint(page), 0), cint(page_size)
 	if not 1 <= page_size <= MAX_PAGE_SIZE:
@@ -210,12 +264,11 @@ def list_contracts(user: str, space: str | None = None, filters: list | None = N
 	conditions = _filters(space, filters or [], user)
 	if conditions is None:
 		return {"rows": [], "total": 0}
-	query = {"filters": conditions, "or_filters": _search(search), "user": user}
+	query = {"filters": conditions, "or_filters": _search(search, user), "user": user}
 	total = frappe.get_list(CONTRACT, fields=[{"COUNT": "*", "as": "total"}], **query)[0].total
 	names = frappe.get_list(CONTRACT, fields=["name"], order_by="modified desc, name desc", limit_start=page * page_size,
 		limit_page_length=page_size, pluck="name", **query)
-	# shortcut: contract_can and field_access cost a few small queries per row (space level, link, tasks); fine for
-	# a page of at most 100. Batch space levels here if pages grow.
+	# Space levels come from cached_space_reads; contract_can still costs a link and a task query per row (page <= 100).
 	docs = load_rows(names)
 	parties = _parties(names) if "parties" in columns else {}
 	spaces = _space_names({d.space for d in docs.values()})
@@ -260,6 +313,11 @@ def _recent(user: str) -> list[dict]:
 
 def home_summary(user: str) -> dict:
 	"""{to_sign, my_tasks, counts, recent}: counts per status over the contracts the user can open."""
+	with cached_space_reads():
+		return _home_summary(user)
+
+
+def _home_summary(user: str) -> dict:
 	counts = frappe.get_list(CONTRACT, fields=["status", {"COUNT": "*", "as": "count"}], group_by="status", user=user)
 	return {"to_sign": _to_sign(user), "my_tasks": _my_tasks(user), "counts": {r.status: r.count for r in counts},
 		"recent": _recent(user)}

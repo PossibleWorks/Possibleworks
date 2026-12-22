@@ -2,6 +2,8 @@
 # For license information, please see license.txt
 """Single home for Contracts access rules (space level now; contract/field level later)."""
 
+import contextlib
+
 import frappe
 from frappe.utils import cint, get_datetime
 
@@ -18,14 +20,37 @@ def is_contract_admin(user: str) -> bool:
 	return user == "Administrator" or bool(ADMIN_ROLES & set(frappe.get_roles(user)))
 
 
+@contextlib.contextmanager
+def cached_space_reads():
+	"""For a read-only request (the contract list, the home summary): each user's grants and each space's lft/rgt are
+	read once instead of once per row. Only inside this block, which writes nothing, so nothing can go stale."""
+	if getattr(frappe.local, "contract_space_cache", None) is not None:
+		yield  # already inside one
+		return
+	frappe.local.contract_space_cache = {}
+	try:
+		yield
+	finally:
+		frappe.local.contract_space_cache = None
+
+
+def _cached(key: tuple, read):
+	cache = getattr(frappe.local, "contract_space_cache", None)
+	if cache is None:
+		return read()
+	if key not in cache:
+		cache[key] = read()
+	return cache[key]
+
+
 def _grants(user: str) -> list[tuple[int, int, str]]:
 	"""(lft, rgt, access) of every space the user is a direct member of."""
-	return frappe.db.sql(
+	return _cached(("grants", user), lambda: frappe.db.sql(
 		f"""select s.lft, s.rgt, m.access from `tab{MEMBER}` m
 		join `tab{SPACE}` s on s.name = m.parent
 		where m.parenttype = %s and m.user = %s""",
 		(SPACE, user),
-	)
+	))
 
 
 def _level(lft: int, rgt: int, grants) -> str | None:
@@ -37,7 +62,7 @@ def space_access(space: str, user: str) -> str | None:
 	"""Highest level granted on this space or any ancestor, or None."""
 	if is_contract_admin(user):
 		return "Manage space"
-	lft, rgt = frappe.db.get_value(SPACE, space, ["lft", "rgt"]) or (None, None)
+	lft, rgt = _cached(("range", space), lambda: frappe.db.get_value(SPACE, space, ["lft", "rgt"])) or (None, None)
 	if lft is None:
 		return None
 	return _level(lft, rgt, _grants(user))
@@ -72,6 +97,10 @@ def can_create_contracts(user: str) -> bool:
 
 def visible_spaces(user: str, min_level: str = "View") -> list[str]:
 	"""Spaces the user is a member of at `min_level` or higher, plus all descendants (one range query per grant)."""
+	return _cached(("visible", user, min_level), lambda: _visible_spaces(user, min_level))
+
+
+def _visible_spaces(user: str, min_level: str) -> list[str]:
 	spaces: set[str] = set()
 	for lft, rgt, a in _grants(user):
 		if SPACE_RANK.get(a, 0) < SPACE_RANK[min_level]:

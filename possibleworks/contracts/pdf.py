@@ -149,7 +149,8 @@ def _audit_html(doc) -> str:
 	} for p in doc.participants if cint(p.is_signer)]
 	history = [{"time": format_datetime(r.occurred_on), "action": r.action,
 		"actor": names.get(r.participant, r.participant) if r.participant else (get_fullname(r.user) if r.user else "PossibleWorks")}
-		for r in activity.history(doc.name)]
+		# A staff member opening the contract is not part of the signing record; a signer opening their link is.
+		for r in activity.history(doc.name) if not (r.action == "Viewed" and not r.participant)]
 	contract = {"name": doc.name, "title": doc.title, "content_hash": doc.content_hash,
 		"completed_on": doc.completed_on and format_datetime(doc.completed_on)}
 	return frappe.render_template(AUDIT, {"contract": contract, "signers": signers, "activity": history,

@@ -7,7 +7,7 @@ contract's permission hooks (access.contract_has_permission) and validate decide
 import frappe
 from frappe import _
 
-from possibleworks.contracts import creation, links
+from possibleworks.contracts import activity, creation, links
 from possibleworks.contracts.access import CONTRACT, EDITABLE_STATUSES, require_contract_permission
 from possibleworks.contracts.types import Actor
 
@@ -28,8 +28,9 @@ def rename(name: str, title: str, actor: Actor) -> None:
 	doc = frappe.get_doc(CONTRACT, name, for_update=True)
 	if doc.status not in EDITABLE_STATUSES:
 		frappe.throw(_("A {0} contract can no longer be renamed.").format(doc.status.lower()))
-	doc.title = title
+	old, doc.title = doc.title, title
 	_save(doc, actor)
+	activity.log(name, "Renamed", actor, {"from": old, "to": title})
 
 
 def duplicate(name: str, actor: Actor) -> str:
@@ -43,12 +44,14 @@ def duplicate(name: str, actor: Actor) -> str:
 
 
 def move(name: str, space: str, actor: Actor) -> None:
-	doc = frappe.get_doc(CONTRACT, name, for_update=True)
+	"""Any status (the space is where a contract is kept, not what was signed)."""
 	require_contract_permission(name, "read", actor.user)
+	doc = frappe.get_doc(CONTRACT, name, for_update=True)
 	if not space or doc.space == space:
-		return
-	doc.space = space
+		frappe.throw(_("Pick another space to move the contract to."))
+	old, doc.space = doc.space, space
 	_save(doc, actor)
+	activity.log(name, "Moved", actor, {"from": old, "to": space})
 
 
 def delete(name: str, actor: Actor) -> None:
