@@ -107,6 +107,7 @@ def issue_link(doc, row, actor: Actor, message: str | None = None, template: str
 	raw, row.token_hash = new_token()
 	row.token_expires_on = get_datetime(f"{doc.expires_on} 23:59:59")
 	row.link_sent_on = None  # set by ack_delivered once pw-server has emailed it
+	row.last_reminded_on = now_datetime()  # an undelivered link is sent again only a day later (jobs)
 	return notify.sign_request(doc, row, raw, actor.user, message, template)
 
 

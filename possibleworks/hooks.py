@@ -123,6 +123,9 @@ after_install = "possibleworks.setup.after_install.set_default_branding"
 # Relabel third-party apps in the desk sidebar (see the module for why a hook
 # override is not possible).
 extend_bootinfo = ["possibleworks.branding.bootinfo.override_app_titles"]
+
+# Contract replies keep their notify items (raw signing links, codes) only for the pw-server broker.
+after_request = ["possibleworks.contracts.broker.strip_notify"]
 after_migrate = "possibleworks.setup.after_install.seed_ai_settings"
 
 # Extend other apps' Connections tabs. Frappe passes the existing data in and takes the

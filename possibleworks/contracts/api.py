@@ -19,6 +19,7 @@ from possibleworks.contracts.access import (
 	require_contract_admin,
 	space_access_many,
 )
+from possibleworks.contracts.broker import require_broker
 from possibleworks.contracts.render import render
 from possibleworks.contracts.render_inputs import build_render_inputs
 from possibleworks.contracts.settings import get_settings, require_enabled
@@ -483,21 +484,14 @@ def get_signing_file(token: str, file_url: str) -> None:
 	frappe.response.update({"type": "binary", "filename": filename, "filecontent": content})
 
 
-# Broker only: pw-server calls these with the tenant admin key.
-
-
-def _require_broker() -> None:
-	"""The admin key's user (System Manager). Contract Admins are refused too: collect_due_notifications replies with
-	raw signing links, which pw-server keeps out of browsers but a direct call would not."""
-	if "System Manager" not in frappe.get_roles():
-		frappe.throw(frappe._("Not permitted."), frappe.PermissionError)
+# Broker only: pw-server calls these with the broker secret (contracts/broker.py).
 
 
 @frappe.whitelist(methods=["POST"])
 @fresh_reads
 def collect_due_notifications() -> dict:
 	"""The daily tick: expiries, reminders, renewal alerts and late signed copies, as notify items."""
-	_require_broker()
+	require_broker()
 	if not get_settings().enabled:
 		return {"notify": []}
 	return jobs.collect_due_notifications()
@@ -506,5 +500,5 @@ def collect_due_notifications() -> dict:
 @frappe.whitelist(methods=["POST"])
 def ack_delivered(participant: str) -> None:
 	"""pw-server emailed this signer's link (args as contractNotifier sends them)."""
-	_require_broker()
+	require_broker()
 	sending.mark_delivered(participant)
