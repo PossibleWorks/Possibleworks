@@ -557,11 +557,12 @@ def _link_reply(fn):
 
 	return wrapper
 
+# Outside-signer methods (token only). No require_enabled(): spec — a link already sent keeps working until it
+# expires even if Contracts is switched off; nothing new can be sent while it's off.
 @frappe.whitelist(methods=["POST"])
 @fresh_reads
 @broker_notify
 def get_signing_context(token: str, ip: str | None = None, user_agent: str | None = None) -> dict:
-	require_enabled()
 	return signing.get_signing_context(token, ip, user_agent)
 
 
@@ -570,7 +571,6 @@ def get_signing_context(token: str, ip: str | None = None, user_agent: str | Non
 @_link_reply
 @broker_notify
 def save_signer_fields(token: str, values: dict | str, ip: str | None = None, user_agent: str | None = None) -> dict:
-	require_enabled()
 	return signing.save_signer_fields(token, frappe.parse_json(values), ip, user_agent)
 
 
@@ -579,7 +579,6 @@ def save_signer_fields(token: str, values: dict | str, ip: str | None = None, us
 @_link_reply
 @broker_notify
 def update_my_details(token: str, details: dict | str, ip: str | None = None, user_agent: str | None = None) -> dict:
-	require_enabled()
 	return signing.update_my_details(token, frappe.parse_json(details), ip, user_agent)
 
 
@@ -588,7 +587,6 @@ def update_my_details(token: str, details: dict | str, ip: str | None = None, us
 @_link_reply
 @broker_notify
 def request_sms_code(token: str) -> dict:
-	require_enabled()
 	return signing.request_sms_code(token)
 
 
@@ -598,7 +596,6 @@ def request_sms_code(token: str) -> dict:
 @broker_notify
 def sign(token: str, method: str, ip: str | None = None, user_agent: str | None = None, otp: str | None = None,
 		signature_image: str | None = None) -> dict:
-	require_enabled()
 	_drop_secrets()
 	return signing.sign(token, method, ip, user_agent, otp, signature_image)
 
@@ -608,7 +605,6 @@ def sign(token: str, method: str, ip: str | None = None, user_agent: str | None 
 @_link_reply
 @broker_notify
 def decline(token: str, reason: str, ip: str | None = None) -> dict:
-	require_enabled()
 	return signing.decline(token, reason, ip)
 
 
@@ -617,7 +613,6 @@ def decline(token: str, reason: str, ip: str | None = None) -> dict:
 @_link_reply
 @broker_notify
 def get_signed_file(token: str) -> dict:
-	require_enabled()
 	return signing.get_signed_file(token)
 
 
@@ -625,7 +620,6 @@ def get_signed_file(token: str) -> dict:
 @broker_notify
 def get_signing_file(token: str, file_url: str) -> None:
 	"""A file attached to the signer's contract (an image in the text) as a download reply."""
-	require_enabled()
 	filename, content = signing.get_signing_file(token, file_url)
 	frappe.response.update({"type": "binary", "filename": filename, "filecontent": content})
 
