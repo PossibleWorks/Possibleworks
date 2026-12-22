@@ -70,10 +70,12 @@ def can_create_contracts(user: str) -> bool:
 	))
 
 
-def visible_spaces(user: str) -> list[str]:
-	"""Spaces the user is a member of, plus all descendants (one range query per grant)."""
+def visible_spaces(user: str, min_level: str = "View") -> list[str]:
+	"""Spaces the user is a member of at `min_level` or higher, plus all descendants (one range query per grant)."""
 	spaces: set[str] = set()
-	for lft, rgt, _a in _grants(user):
+	for lft, rgt, a in _grants(user):
+		if SPACE_RANK.get(a, 0) < SPACE_RANK[min_level]:
+			continue
 		spaces.update(frappe.get_all(SPACE, filters={"lft": [">=", lft], "rgt": ["<=", rgt]}, pluck="name"))
 	return sorted(spaces)
 
@@ -101,12 +103,12 @@ def check_space_move(doc, user=None) -> None:
 		frappe.throw(frappe._("Not permitted to move this space there."), frappe.PermissionError)
 
 
-def _in_visible_spaces(doctype: str, column: str, user: str | None) -> str:
+def _in_visible_spaces(doctype: str, column: str, user: str | None, min_level: str = "View") -> str:
 	"""SQL condition limiting `column` of `doctype` to the user's visible spaces (shared by spaces, templates, contracts)."""
 	user = user or frappe.session.user
 	if is_contract_admin(user):
 		return ""
-	names = visible_spaces(user)
+	names = visible_spaces(user, min_level)
 	if not names:
 		return "1=0"
 	return f"`tab{doctype}`.`{column}` in ({', '.join(frappe.db.escape(n) for n in names)})"
@@ -119,6 +121,8 @@ def space_query_conditions(user=None) -> str:
 TEMPLATE = "Possibleworks Contract Template"
 CONTRACT = "Possibleworks Contract"
 PARTICIPANT = "Possibleworks Contract Participant"
+VERSION = "Possibleworks Contract Version"
+ACTIVITY = "Possibleworks Contract Activity"
 PREVIEWABLE = (TEMPLATE, CONTRACT)
 ACCESS_RANK = {"View": 1, "Fill": 2, "Edit": 3, "Full": 4}
 # What each space level grants on the contracts inside that space.
@@ -326,43 +330,60 @@ def contract_has_permission(doc, ptype=None, user=None) -> bool:
 	return old_space == doc.get("space") or (_manages_contracts(old_space, user) and _manages_contracts(doc.get("space"), user))
 
 
-def contract_query_conditions(user=None) -> str:
-	"""Owner, or in a visible space, or a participant row for the user; admins see all."""
+def contract_query_conditions(user=None, min_access: Access = "View") -> str:
+	"""Owner, or in a visible space, or a participant row for the user; admins see all. `min_access` narrows
+	the participant rows and spaces to those granting at least that contract level (the owner is always Full)."""
 	user = user or frappe.session.user
-	in_space = _in_visible_spaces(CONTRACT, "space", user)
+	levels = tuple(a for a, rank in ACCESS_RANK.items() if rank >= ACCESS_RANK[min_access])
+	min_space = min(SPACE_RANK, key=lambda s: SPACE_RANK[s] if ACCESS_RANK[SPACE_TO_CONTRACT[s]] >= ACCESS_RANK[min_access] else 99)
+	in_space = _in_visible_spaces(CONTRACT, "space", user, min_space)
 	if not in_space:
 		return ""
 	parts = [
 		f"`tab{CONTRACT}`.`owner` = {frappe.db.escape(user)}",
 		f"exists (select 1 from `tab{PARTICIPANT}` p where p.parent = `tab{CONTRACT}`.`name` "
-		f"and p.parenttype = {frappe.db.escape(CONTRACT)} and p.user = {frappe.db.escape(user)})",
+		f"and p.parenttype = {frappe.db.escape(CONTRACT)} and p.user = {frappe.db.escape(user)} "
+		f"and p.access in ({', '.join(frappe.db.escape(a) for a in levels)}))",
 	]
 	if in_space != "1=0":
 		parts.append(in_space)
 	return "(" + " or ".join(parts) + ")"
 
 
-VERSION = "Possibleworks Contract Version"
-ACTIVITY = "Possibleworks Contract Activity"
 
-
-def history_has_permission(doc, ptype=None, user=None) -> bool:
-	"""Versions and activity (hooks.py): readable exactly when their contract is; never written through permissions."""
+# Versions hold the body and every field value, so reading one needs Edit; activity holds no values, so View.
+def _history_has_permission(doc, ptype, user, needed: str) -> bool:
 	user = user or frappe.session.user
 	if ptype not in (None, "read", "select") or not doc.get("possibleworks_contract"):
 		return False
-	return contract_has_permission(frappe.get_doc(CONTRACT, doc.possibleworks_contract), "read", user)
+	return contract_has_permission(frappe.get_doc(CONTRACT, doc.possibleworks_contract), needed, user)
 
 
-def _history_conditions(doctype: str, user) -> str:
-	"""Rows whose contract the user can see (the contract's own conditions, as a subquery)."""
-	cond = contract_query_conditions(user)
+def version_has_permission(doc, ptype=None, user=None) -> bool:
+	"""Versions (hooks.py): readable only with Edit or Full on their contract; never written through permissions."""
+	return _history_has_permission(doc, ptype, user, "write")
+
+
+def activity_has_permission(doc, ptype=None, user=None) -> bool:
+	"""Activity (hooks.py): readable exactly when its contract is; never written through permissions."""
+	return _history_has_permission(doc, ptype, user, "read")
+
+
+def _history_conditions(doctype: str, user, min_access: Access) -> str:
+	"""Rows whose contract the user can see at `min_access` (the contract's own conditions, as a subquery)."""
+	cond = contract_query_conditions(user, min_access)
 	return f"`tab{doctype}`.`possibleworks_contract` in (select `name` from `tab{CONTRACT}` where {cond})" if cond else ""
 
 
 def version_query_conditions(user=None) -> str:
-	return _history_conditions(VERSION, user)
+	return _history_conditions(VERSION, user, "Edit")
 
 
 def activity_query_conditions(user=None) -> str:
-	return _history_conditions(ACTIVITY, user)
+	return _history_conditions(ACTIVITY, user, "View")
+
+
+def require_contract_permission(name: str, ptype: str, user: str) -> None:
+	"""Raise PermissionError unless `user` has `ptype` on the contract (reads of its versions and activity go through here)."""
+	if not frappe.get_doc(CONTRACT, name).has_permission(ptype, user=user):
+		frappe.throw(frappe._("Not permitted."), frappe.PermissionError)

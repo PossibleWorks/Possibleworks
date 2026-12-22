@@ -11,12 +11,11 @@ from frappe import _
 from frappe.utils import now_datetime
 
 from possibleworks.contracts import activity
-from possibleworks.contracts.access import CONTRACT
+from possibleworks.contracts.access import CONTRACT, VERSION, require_contract_permission
 from possibleworks.contracts.sanitize import sanitize
 from possibleworks.contracts.types import Actor
 from possibleworks.contracts.values import set_field_values
 
-VERSION = "Possibleworks Contract Version"
 AUTOSAVE_GAP = timedelta(minutes=10)
 ALWAYS = ("Before send", "Restored")
 
@@ -44,14 +43,22 @@ def maybe_snapshot(doc, user: str | None, reason: str = "Autosave") -> str | Non
 		recent = last.saved_by == user and now - last.saved_on <= AUTOSAVE_GAP
 		if same or recent:
 			return None
-	# The contract row lock serialises concurrent saves, so version_no never repeats. A lock beats max()+1 in a
-	# bare transaction (two writers could both read the same max) and needs no extra table.
-	frappe.db.sql(f"select name from `tab{CONTRACT}` where name = %s for update", doc.name)
-	number = (frappe.db.sql(f"select max(version_no) from `tab{VERSION}` where possibleworks_contract = %s", doc.name)[0][0] or 0) + 1
-	return frappe.get_doc({
+	# FOR UPDATE makes a second writer wait for the first commit before it reads the max; the unique index on
+	# (possibleworks_contract, version_no) is the backstop for the first-version case, where there is no row to lock.
+	number = (frappe.db.sql(f"select max(version_no) from `tab{VERSION}` where possibleworks_contract = %s for update", doc.name)[0][0] or 0) + 1
+	version = frappe.get_doc({
 		"doctype": VERSION, "possibleworks_contract": doc.name, "version_no": number, "reason": reason,
 		"saved_by": user, "saved_on": now, "body_html": doc.body_html, "field_values_json": values,
-	}).insert(ignore_permissions=True).name
+	})
+	version.flags.via_writer = True
+	return version.insert(ignore_permissions=True).name
+
+
+def list_versions(name: str, user: str) -> list[dict]:
+	"""Metadata only, newest first. Needs Edit on the contract: a version holds the body and every field value."""
+	require_contract_permission(name, "write", user)
+	return frappe.get_list(VERSION, filters={"possibleworks_contract": name}, user=user,
+		fields=["name", "version_no", "reason", "saved_by", "saved_on"], order_by="version_no desc", limit_page_length=0)
 
 
 def restore_version(version: str, actor: Actor) -> None:

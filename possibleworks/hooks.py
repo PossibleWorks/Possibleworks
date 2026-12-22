@@ -112,8 +112,8 @@ has_permission = {
 	"Contract Space": "possibleworks.contracts.access.space_has_permission",
 	"Possibleworks Contract Template": "possibleworks.contracts.access.template_has_permission",
 	"Possibleworks Contract": "possibleworks.contracts.access.contract_has_permission",
-	"Possibleworks Contract Version": "possibleworks.contracts.access.history_has_permission",
-	"Possibleworks Contract Activity": "possibleworks.contracts.access.history_has_permission",
+	"Possibleworks Contract Version": "possibleworks.contracts.access.version_has_permission",
+	"Possibleworks Contract Activity": "possibleworks.contracts.access.activity_has_permission",
 }
 
 after_install = "possibleworks.setup.after_install.set_default_branding"

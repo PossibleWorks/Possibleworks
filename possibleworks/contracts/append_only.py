@@ -1,8 +1,8 @@
 # Copyright (c) 2026, Possibleworks and contributors
 # For license information, please see license.txt
 
-"""Base for insert-only rows (contract versions, activity). Rows are written with ignore_permissions by their
-service (versions.py, activity.py) and never change. Deletion is allowed only where Frappe itself needs it
+"""Base for insert-only rows (contract versions, activity). Rows are written by their service (versions.py,
+activity.py, which set flags.via_writer) and never change. Deletion is allowed only where Frappe itself needs it
 (install, migrate, uninstall); a deleted contract removes its rows in its own on_trash (a plain SQL delete)."""
 
 import frappe
@@ -10,6 +10,11 @@ from frappe.model.document import Document
 
 
 class AppendOnly(Document):
+	def before_insert(self):
+		# Only the sanctioned writers set this flag, so not even ignore_permissions callers (REST as Administrator) can forge a row.
+		if not self.flags.via_writer:
+			frappe.throw(frappe._("{0} rows are written by the system only.").format(self.doctype), frappe.PermissionError)
+
 	def validate(self):
 		if not self.is_new():
 			frappe.throw(frappe._("{0} rows cannot be changed.").format(self.doctype), frappe.PermissionError)
