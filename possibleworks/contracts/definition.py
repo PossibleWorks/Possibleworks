@@ -17,6 +17,9 @@ from possibleworks.contracts.render import extract_condition_keys, extract_field
 
 
 def check_definition(doc) -> None:
+	if doc.get("source_pdf") and (doc.body_html or doc.fields or doc.field_access):
+		# Sign a PDF: the uploaded file is the whole text (content_hash and the signed copy cover only it).
+		frappe.throw(_("A contract made from an uploaded PDF has no text or fields of its own."))
 	_check_unique(doc.parties, "party_key", _("party"))
 	_check_unique(doc.roles, "role_key", _("role"))
 	_check_unique(doc.fields, "field_key", _("field"))

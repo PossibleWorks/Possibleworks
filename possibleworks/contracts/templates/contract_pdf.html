@@ -38,12 +38,12 @@
 	.audit td, .audit th { padding: 2px 4px; }
 	.audit .hash { font-family: Courier, monospace; word-wrap: break-word; }
 
-	.draft-watermark { position: fixed; top: 380px; left: 0; width: 100%; text-align: center; font-size: 120px;
+	.draft-watermark { position: fixed; top: 380px; left: 0; width: 100%; text-align: center; font-size: 96px;
 		color: #000; opacity: 0.08; -webkit-transform: rotate(-30deg); transform: rotate(-30deg); }
 </style>
 </head>
 <body>
-{% if draft %}<div class="draft-watermark">Draft</div>{% endif %}
+{% if watermark %}<div class="draft-watermark">{{ watermark|e }}</div>{% endif %}
 {{ body }}
 {% if audit %}<div class="{{ 'page-break-before' if audit_new_page else '' }}">{{ audit }}</div>{% endif %}
 </body>

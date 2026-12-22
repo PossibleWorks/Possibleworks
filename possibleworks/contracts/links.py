@@ -72,6 +72,8 @@ def create_amendment(name: str, actor: Actor) -> str:
 	src = frappe.get_doc(CONTRACT, name, for_update=True)
 	if src.status != "Completed":
 		frappe.throw(_("Only a completed contract can be amended."))
+	if src.source_pdf:
+		frappe.throw(_("A contract made from an uploaded PDF can't be amended here. Upload the amended PDF with Sign a PDF."))
 	note = f"<p>This amends contract {escape_html(src.name)} signed on {escape_html(formatdate(src.completed_on))}.</p>"
 	new = creation.create_from_contract(src, f"{src.title[:TITLE_MAX - len(SUFFIX)]}{SUFFIX}", note + (src.body_html or ""))
 	_add_pair(new, name, "Amends", actor)

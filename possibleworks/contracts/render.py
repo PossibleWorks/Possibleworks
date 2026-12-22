@@ -124,7 +124,7 @@ def _signatures_html(signers: list[dict]) -> str:
 	for s in signers:
 		sig = f'<img src="{escape(s["signature_url"])}">' if is_file_url(s.get("signature_url")) else ""
 		if s.get("signed_on"):
-			state = f"Signed on {fmt_value(s['signed_on'], 'Date')}"
+			state = escape(f"Signed on {fmt_value(s['signed_on'], 'Date')}")
 			if method := SIGNATURE_METHODS.get(s.get("method") or ""):
 				state += f"<br>{escape(method)}"
 		else:

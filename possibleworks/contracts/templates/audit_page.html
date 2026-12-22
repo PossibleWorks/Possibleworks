@@ -5,7 +5,7 @@
 	<table>
 		<tr><th>Contract</th><td>{{ contract.name|e }}</td></tr>
 		<tr><th>Title</th><td>{{ contract.title|e }}</td></tr>
-		<tr><th>Content fingerprint (SHA-256)</th><td class="hash">{{ (contract.content_hash or "")|e }}</td></tr>
+		<tr><th>Fingerprint when sent (SHA-256)</th><td class="hash">{{ (contract.content_hash or "")|e }}</td></tr>
 		<tr><th>Completed</th><td>{{ contract.completed_on|e }}</td></tr>
 		<tr><th>PDF generated</th><td>{{ generated_on|e }}</td></tr>
 	</table>

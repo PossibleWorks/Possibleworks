@@ -16,7 +16,7 @@ from frappe.utils import cint, format_datetime, get_fullname, now_datetime
 from frappe.utils.pdf import get_pdf
 
 from possibleworks.contracts import activity, attachments, pdf_source
-from possibleworks.contracts.access import ACTIVITY, CONTRACT, field_access, require_contract_permission
+from possibleworks.contracts.access import CONTRACT, field_access, require_contract_permission
 from possibleworks.contracts.render import render
 from possibleworks.contracts.render_inputs import build_render_inputs, render_visible
 from possibleworks.contracts.sending import full_text, mask_mobile, who
@@ -36,6 +36,7 @@ def finalize(doc) -> str | None:
 	"""The signed copy of a Completed contract as a private File; sets signed_pdf and pdf_hash and returns the url.
 	Idempotent. If it fails the contract stays Completed: the error is logged, "PDF failed" goes to the history,
 	finalize_job retries after commit, and None is returned."""
+	# One copy for everyone is safe: definition._check_text_fields refuses a text that uses a field hidden from any role.
 	frappe.db.savepoint(FIELD)
 	try:
 		return _save(doc)
@@ -83,7 +84,7 @@ def contract_html(doc) -> str:
 
 def download(name: str, user: str) -> tuple[str, bytes]:
 	"""(file name, bytes) for someone who can read the contract: the signed copy once Completed, before that a
-	Draft-watermarked preview rendered for this user (fields hidden from them left out, no audit page)."""
+	watermarked preview rendered for this user (fields hidden from them left out, no audit page)."""
 	require_contract_permission(name, "read", user)
 	doc = frappe.get_doc(CONTRACT, name)
 	if doc.status == "Completed":
@@ -91,10 +92,11 @@ def download(name: str, user: str) -> tuple[str, bytes]:
 		if not found:
 			frappe.throw(_("The signed copy isn't ready yet."))
 		return f"{name}.pdf", attachments.file_bytes(found)[1]
+	mark = _("Draft") if doc.status == "Draft" else _("Not signed")
 	if doc.source_pdf:
-		content = _append_to_source(doc, _print(_page(doc, _signature_page(doc), draft=True)))
+		content = _append_to_source(doc, _print(_page(doc, _signature_page(doc), watermark=mark)))
 	else:
-		content = _print(_page(doc, render_visible(doc, field_access(doc, Actor(user=user)), signed=True)[1], draft=True))
+		content = _print(_page(doc, render_visible(doc, field_access(doc, Actor(user=user)), signed=True)[1], watermark=mark))
 	return f"{name}-draft.pdf", content
 
 
@@ -114,14 +116,16 @@ def _print(html: str) -> bytes:
 	return get_pdf(html, options=dict(OPTIONS))  # get_pdf adds to the options it is given
 
 
-def _page(doc, body: str, audit: str | None = None, audit_new_page: bool = False, draft: bool = False) -> str:
-	html = frappe.render_template(PAGE, {"body": body, "audit": audit, "audit_new_page": audit_new_page, "draft": draft})
+def _page(doc, body: str, audit: str | None = None, audit_new_page: bool = False, watermark: str | None = None) -> str:
+	html = frappe.render_template(PAGE, {"body": body, "audit": audit, "audit_new_page": audit_new_page,
+		"watermark": watermark})
 	return _inline_images(html, doc.name)
 
 
 def _inline_images(html: str, name: str) -> str:
-	"""Every image as a data URI: wkhtmltopdf runs without local file access and can't send the session to fetch
-	private files. Only this contract's files and the company logo are read; any other image is dropped."""
+	"""Every image as a data URI, so the PDF never depends on wkhtmltopdf fetching over HTTP (background jobs have no
+	session, and get_pdf disables local file access). Only this contract's files and the company logo are read; any
+	other image is dropped."""
 	soup = BeautifulSoup(html, "html.parser")
 	for img in soup.find_all("img"):
 		found = attachments.find_contract_file(name, img.get("src"))
@@ -143,11 +147,9 @@ def _audit_html(doc) -> str:
 		"signed_on": p.signed_on and format_datetime(p.signed_on), "ip": p.signed_ip, "user_agent": p.user_agent,
 		"hash": p.signed_content_hash,
 	} for p in doc.participants if cint(p.is_signer)]
-	rows = frappe.get_all(ACTIVITY, filters={"possibleworks_contract": doc.name},
-		fields=["occurred_on", "action", "user", "participant"], order_by="occurred_on asc, creation asc")
 	history = [{"time": format_datetime(r.occurred_on), "action": r.action,
 		"actor": names.get(r.participant, r.participant) if r.participant else (get_fullname(r.user) if r.user else "PossibleWorks")}
-		for r in rows]
+		for r in activity.history(doc.name)]
 	contract = {"name": doc.name, "title": doc.title, "content_hash": doc.content_hash,
 		"completed_on": doc.completed_on and format_datetime(doc.completed_on)}
 	return frappe.render_template(AUDIT, {"contract": contract, "signers": signers, "activity": history,

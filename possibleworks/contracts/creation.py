@@ -70,8 +70,9 @@ def create_blank(space: str, title: str) -> str:
 def create_from_pdf(space: str, title: str, file_url: str, user: str) -> str:
 	"""Sign a PDF: a blank contract whose text is a PDF the user uploaded (private, theirs, not yet attached).
 	Signers are added on the contract page as for a blank contract; the File moves onto the contract."""
+	# Locked, so two calls with the same upload can't both find it unattached and make two contracts.
 	found = is_file_url(file_url) and frappe.db.get_value(FILE, {"file_url": file_url, "owner": user, "is_private": 1,
-		"attached_to_name": ("is", "not set")}, "name")
+		"attached_to_name": ("is", "not set")}, "name", for_update=True)
 	if not found:
 		frappe.throw(_("Upload the PDF first."), frappe.PermissionError)
 	pdf_source.page_count(file_bytes(found)[1])

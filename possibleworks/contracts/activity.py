@@ -68,6 +68,12 @@ def log(contract: str, action: str, actor: Actor, details: dict | None = None) -
 	entry.insert(ignore_permissions=True)
 
 
+def history(contract: str) -> list[dict]:
+	"""Every entry, oldest first, without details (the audit page). No permission check: server flows only."""
+	return frappe.get_all(ACTIVITY, filters={"possibleworks_contract": contract},
+		fields=["occurred_on", "action", "user", "participant"], order_by="occurred_on asc, creation asc")
+
+
 def list_activity(name: str, user: str) -> list[dict]:
 	"""Newest first; the caller needs read on the contract (rows are filtered by the same rule)."""
 	require_contract_permission(name, "read", user)
