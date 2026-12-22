@@ -12,7 +12,7 @@ from frappe import _
 from frappe.utils import add_days, cint, get_datetime, now_datetime, today
 
 from possibleworks.contracts import activity, notify, status, versions
-from possibleworks.contracts.access import CONTRACT, EDITABLE_STATUSES, TEMPLATE, require_contract_permission
+from possibleworks.contracts.access import CONTRACT, EDITABLE_STATUSES, SENDABLE_STATUSES, TEMPLATE, require_contract_permission
 from possibleworks.contracts.definition import check_signing_order
 from possibleworks.contracts.render import render
 from possibleworks.contracts.render_inputs import build_render_inputs
@@ -25,6 +25,13 @@ E164 = re.compile(r"^\+[1-9]\d{7,14}$")
 # Cleared on withdraw. token_hash stays, so an old link answers "withdrawn" instead of "invalid".
 SIGNING_FIELDS = ("status", "signed_on", "signed_ip", "user_agent", "signature_file", "signed_content_hash",
 	"otp_hash", "otp_expires_on", "otp_attempts")
+# A link's delivery state; cleared whenever links are withdrawn or issued again.
+LINK_FIELDS = ("token_expires_on", "link_sent_on", "last_reminded_on")
+
+
+def default_message(doc) -> str | None:
+	"""The template's default message to signers (a contract keeps no message of its own)."""
+	return frappe.db.get_value(TEMPLATE, doc.template, "default_message") if doc.template else None
 
 
 def _load(name: str, actor: Actor):
@@ -50,6 +57,8 @@ def _check_sendable(doc) -> list:
 	for task in status.unapproved_blocking(doc.name):
 		state = _("is still open") if task.status == "Open" else _("was rejected")
 		frappe.throw(_("Approval by {0} {1}").format(frappe.utils.get_fullname(task.assignee), state))
+	if doc.status not in SENDABLE_STATUSES:
+		frappe.throw(_("A {0} contract can't be sent.").format(doc.status.lower()))
 	signers = [p for p in doc.participants if cint(p.is_signer)]
 	if not signers:
 		frappe.throw(_("Add someone to sign before sending."))
@@ -89,13 +98,19 @@ def send_for_signing(name: str, actor: Actor, message: str | None = None) -> dic
 	"""Edit or Full; Draft or Ready with every blocking approval approved. Saves a "Before send" version, fixes the
 	content hash and dates, locks the text (status Sent) and sends a link to each signer whose turn it is."""
 	doc = _load(name, actor)
-	_check_sendable(doc)
+	signers = _check_sendable(doc)
+	# Links from an earlier round (sent, then withdrawn) must not work on this one: they now answer "replaced".
+	for row in signers:
+		if row.token_hash:
+			row.replaced_token_hash, row.token_hash = row.token_hash, None
+		row.update(dict.fromkeys(LINK_FIELDS))
 	versions.maybe_snapshot(doc, actor.user, "Before send")
 	valid_for = cint(frappe.db.get_value(TEMPLATE, doc.template, "valid_for_days")) if doc.template else 0
 	doc.update({"status": "Sent", "content_hash": _content_hash(doc), "sent_on": now_datetime(),
 		"expires_on": add_days(today(), valid_for or DEFAULT_VALID_FOR_DAYS)})
 	turn = current_turn(doc)
-	items = [item for row in turn for item in _issue_link(doc, row, actor, (message or "").strip() or None)]
+	message = (message or "").strip() or default_message(doc)
+	items = [item for row in turn for item in _issue_link(doc, row, actor, message)]
 	_save(doc, actor)
 	activity.log(name, "Sent", actor, {"to": [_who(row) for row in turn]})
 	return {"status": doc.status, "notify": items}
@@ -110,7 +125,7 @@ def withdraw(name: str, actor: Actor, reason: str) -> dict:
 	if doc.status != "Sent":
 		frappe.throw(_("Only a sent contract can be withdrawn."))
 	for row in doc.participants:
-		row.update(dict.fromkeys(SIGNING_FIELDS))
+		row.update(dict.fromkeys(SIGNING_FIELDS + LINK_FIELDS))
 		row.status = "Pending"
 	doc.update({"status": "Draft", "content_hash": None, "sent_on": None, "expires_on": None})
 	_save(doc, actor)
@@ -127,7 +142,7 @@ def resend(name: str, actor: Actor, participant: str) -> dict:
 	if row is None:
 		frappe.throw(_("Only a signer whose turn it is can get a new link."))
 	row.replaced_token_hash = row.token_hash
-	items = _issue_link(doc, row, actor)
+	items = _issue_link(doc, row, actor, default_message(doc))
 	_save(doc, actor)
 	activity.log(name, "Resent", actor, {"to": _who(row)})
 	return {"notify": items}

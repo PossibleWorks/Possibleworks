@@ -438,6 +438,8 @@ def require_contract_permission(name: str, ptype: str, user: str) -> None:
 
 # Statuses in which the text and values may still change (sending locks them).
 EDITABLE_STATUSES = ("Draft", "Waiting for approval", "Ready")
+# Statuses a contract may be sent from (a Draft still needs every blocking approval approved).
+SENDABLE_STATUSES = ("Draft", "Ready")
 
 
 def contract_can(doc, user: str) -> dict[str, bool]:
@@ -448,7 +450,7 @@ def contract_can(doc, user: str) -> dict[str, bool]:
 	return {
 		"edit": editor and doc.status in EDITABLE_STATUSES,
 		"share": level == "Full",
-		"send": editor and doc.status in ("Draft", "Ready"),
+		"send": editor and doc.status in SENDABLE_STATUSES,
 		"sign": doc.status == "Sent" and any(p.user == user for p in current_turn(doc)),
 		"withdraw": editor and doc.status == "Sent",
 		"amend": editor and doc.status == "Completed",
