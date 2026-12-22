@@ -169,6 +169,15 @@ doc_events = {
 		"before_insert": "possibleworks.finance.service_naming.set_service_naming_series",
 		"on_submit": "possibleworks.finance.budget.enforce_cumulative_budget_on_submit",
 	},
+	# Local purchases (LPV) are Material Receipts: Purchase Receipt's fields, rejected
+	# stock, discount and totals, and the indent/request they were fetched from.
+	"Stock Entry": {
+		"before_validate": "possibleworks.finance.local_purchase.before_validate",
+		"validate": "possibleworks.finance.local_purchase.validate",
+		"before_submit": "possibleworks.finance.local_purchase.before_submit",
+		"on_submit": "possibleworks.finance.local_purchase.on_submit_or_cancel",
+		"on_cancel": "possibleworks.finance.local_purchase.on_submit_or_cancel",
+	},
 	"Purchase Receipt": {
 		"before_insert": "possibleworks.finance.service_naming.set_service_naming_series",
 		"validate": "possibleworks.finance.receipt_approval.guard_receipt_approval",
