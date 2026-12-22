@@ -19,7 +19,7 @@ from possibleworks.contracts.access import (
 	require_contract_admin,
 	space_access_many,
 )
-from possibleworks.contracts.broker import require_broker
+from possibleworks.contracts.broker import broker_notify, require_broker
 from possibleworks.contracts.render import render
 from possibleworks.contracts.render_inputs import build_render_inputs
 from possibleworks.contracts.settings import get_settings, require_enabled
@@ -63,6 +63,7 @@ def _members(data: dict) -> dict:
 
 
 @frappe.whitelist()
+@broker_notify
 def get_contracts_config() -> dict:
 	user = frappe.session.user
 	enabled = get_settings().enabled
@@ -76,6 +77,7 @@ def get_contracts_config() -> dict:
 
 
 @frappe.whitelist()
+@broker_notify
 def list_spaces(space_for: str | None = None) -> list[dict]:
 	require_enabled()
 	rows = frappe.get_list(
@@ -94,6 +96,7 @@ def list_spaces(space_for: str | None = None) -> list[dict]:
 
 
 @frappe.whitelist()
+@broker_notify
 def get_space(name: str) -> dict:
 	require_enabled()
 	doc = frappe.get_doc(SPACE, name)
@@ -105,6 +108,7 @@ def get_space(name: str) -> dict:
 
 
 @frappe.whitelist()
+@broker_notify
 def save_space(doc: dict | str) -> str:
 	require_enabled()
 	data = _members(_parse_doc(doc))
@@ -113,6 +117,7 @@ def save_space(doc: dict | str) -> str:
 
 
 @frappe.whitelist()
+@broker_notify
 def list_data_fields() -> list[dict]:
 	require_enabled()
 	return frappe.get_list(
@@ -124,12 +129,14 @@ def list_data_fields() -> list[dict]:
 
 
 @frappe.whitelist()
+@broker_notify
 def save_data_field(doc: dict | str) -> str:
 	require_enabled()
 	return _upsert(DATA_FIELD, _parse_doc(doc), DATA_FIELD_FIELDS, DATA_FIELD_FIELDS)
 
 
 @frappe.whitelist()
+@broker_notify
 def list_contract_people() -> list[dict]:
 	require_enabled()
 	require_contract_admin()
@@ -137,6 +144,7 @@ def list_contract_people() -> list[dict]:
 
 
 @frappe.whitelist(methods=["POST"])
+@broker_notify
 def set_contract_role(user: str, role: str | None = None) -> None:
 	require_enabled()
 	require_contract_admin()
@@ -144,6 +152,7 @@ def set_contract_role(user: str, role: str | None = None) -> None:
 
 
 @frappe.whitelist()
+@broker_notify
 def list_templates(space: str | None = None) -> list[dict]:
 	require_enabled()
 	return frappe.get_list(
@@ -156,6 +165,7 @@ def list_templates(space: str | None = None) -> list[dict]:
 
 
 @frappe.whitelist()
+@broker_notify
 def get_template(name: str) -> dict:
 	require_enabled()
 	doc = frappe.get_doc(TEMPLATE, name)
@@ -164,18 +174,21 @@ def get_template(name: str) -> dict:
 
 
 @frappe.whitelist(methods=["POST"])
+@broker_notify
 def save_template(doc: dict | str) -> str:
 	require_enabled()
 	return _save_template(_parse_doc(doc))
 
 
 @frappe.whitelist(methods=["POST"])
+@broker_notify
 def delete_template(name: str) -> None:
 	require_enabled()
 	frappe.delete_doc(TEMPLATE, name)
 
 
 @frappe.whitelist()
+@broker_notify
 def preview(doctype: Literal["Possibleworks Contract Template", "Possibleworks Contract"], name: str, as_role: str | None = None) -> dict:
 	require_enabled()
 	if doctype not in PREVIEWABLE:
@@ -188,18 +201,21 @@ def preview(doctype: Literal["Possibleworks Contract Template", "Possibleworks C
 
 
 @frappe.whitelist(methods=["POST"])
+@broker_notify
 def create_contract_from_template(template: str, space: str, title: str, participants: list | str | None = None) -> str:
 	require_enabled()
 	return creation.create_from_template(template, space, title, frappe.parse_json(participants) or [])
 
 
 @frappe.whitelist(methods=["POST"])
+@broker_notify
 def create_blank_contract(space: str, title: str) -> str:
 	require_enabled()
 	return creation.create_blank(space, title)
 
 
 @frappe.whitelist(methods=["POST"])
+@broker_notify
 def create_from_pdf(space: str, title: str, file_url: str) -> str:
 	require_enabled()
 	return creation.create_from_pdf(space, title, file_url, frappe.session.user)
@@ -207,6 +223,7 @@ def create_from_pdf(space: str, title: str, file_url: str) -> str:
 
 @frappe.whitelist(methods=["POST"])
 @fresh_reads
+@broker_notify
 def set_field_values(name: str, values: dict | str) -> None:
 	require_enabled()
 	frappe.get_doc(CONTRACT, name).check_permission("read")
@@ -214,6 +231,7 @@ def set_field_values(name: str, values: dict | str) -> None:
 
 
 @frappe.whitelist()
+@broker_notify
 def list_versions(name: str) -> list[dict]:
 	require_enabled()
 	return versions.list_versions(name, frappe.session.user)
@@ -221,12 +239,14 @@ def list_versions(name: str) -> list[dict]:
 
 @frappe.whitelist(methods=["POST"])
 @fresh_reads
+@broker_notify
 def restore_version(version: str) -> None:
 	require_enabled()
 	versions.restore_version(version, Actor(user=frappe.session.user))
 
 
 @frappe.whitelist()
+@broker_notify
 def list_activity(name: str) -> list[dict]:
 	require_enabled()
 	return activity.list_activity(name, frappe.session.user)
@@ -234,6 +254,7 @@ def list_activity(name: str) -> list[dict]:
 
 @frappe.whitelist(methods=["POST"])
 @fresh_reads
+@broker_notify
 def share(name: str, people: list | str) -> dict:
 	require_enabled()
 	return sharing.share(name, frappe.parse_json(people), Actor(user=frappe.session.user))
@@ -241,6 +262,7 @@ def share(name: str, people: list | str) -> dict:
 
 @frappe.whitelist(methods=["POST"])
 @fresh_reads
+@broker_notify
 def unshare(name: str, person: dict | str) -> dict:
 	require_enabled()
 	return sharing.unshare(name, frappe.parse_json(person), Actor(user=frappe.session.user))
@@ -248,6 +270,7 @@ def unshare(name: str, person: dict | str) -> dict:
 
 @frappe.whitelist(methods=["POST"])
 @fresh_reads
+@broker_notify
 def add_task(name: str, task_type: str, assignee: str, due_on: str | None = None, blocks_signing: int = 0,
 		remind_days_before: int | None = None) -> dict:
 	require_enabled()
@@ -256,6 +279,7 @@ def add_task(name: str, task_type: str, assignee: str, due_on: str | None = None
 
 @frappe.whitelist(methods=["POST"])
 @fresh_reads
+@broker_notify
 def decide_task(task: str, decision: Literal["Approve", "Reject", "Done"], comment: str | None = None) -> dict:
 	require_enabled()
 	return tasks.decide_task(task, decision, comment, actor=Actor(user=frappe.session.user))
@@ -263,6 +287,7 @@ def decide_task(task: str, decision: Literal["Approve", "Reject", "Done"], comme
 
 @frappe.whitelist(methods=["POST"])
 @fresh_reads
+@broker_notify
 def submit_for_approval(name: str) -> dict:
 	require_enabled()
 	return status.submit_for_approval(name, Actor(user=frappe.session.user))
@@ -270,6 +295,7 @@ def submit_for_approval(name: str) -> dict:
 
 @frappe.whitelist(methods=["POST"])
 @fresh_reads
+@broker_notify
 def send_for_signing(name: str, message: str | None = None) -> dict:
 	require_enabled()
 	return sending.send_for_signing(name, Actor(user=frappe.session.user), message)
@@ -277,6 +303,7 @@ def send_for_signing(name: str, message: str | None = None) -> dict:
 
 @frappe.whitelist(methods=["POST"])
 @fresh_reads
+@broker_notify
 def withdraw(name: str, reason: str) -> dict:
 	require_enabled()
 	return sending.withdraw(name, Actor(user=frappe.session.user), reason)
@@ -284,6 +311,7 @@ def withdraw(name: str, reason: str) -> dict:
 
 @frappe.whitelist(methods=["POST"])
 @fresh_reads
+@broker_notify
 def resend(name: str, participant: str) -> dict:
 	require_enabled()
 	return sending.resend(name, Actor(user=frappe.session.user), participant)
@@ -291,6 +319,7 @@ def resend(name: str, participant: str) -> dict:
 
 @frappe.whitelist(methods=["POST"])
 @fresh_reads
+@broker_notify
 def sign_as_user(name: str, method: str, otp: str | None = None, signature_image: str | None = None,
 		ip: str | None = None, user_agent: str | None = None) -> dict:
 	"""ip and user_agent are the staff signer's own, set by pw-server (never from the browser body)."""
@@ -301,6 +330,7 @@ def sign_as_user(name: str, method: str, otp: str | None = None, signature_image
 
 @frappe.whitelist(methods=["POST"])
 @fresh_reads
+@broker_notify
 def request_sign_code(name: str) -> dict:
 	"""An SMS code for a staff signer whose method is SMS (the code goes out only in the notify item)."""
 	require_enabled()
@@ -308,6 +338,7 @@ def request_sign_code(name: str) -> dict:
 
 
 @frappe.whitelist()
+@broker_notify
 def list_tasks(name: str) -> list[dict]:
 	require_enabled()
 	return tasks.list_tasks(name, frappe.session.user)
@@ -315,6 +346,7 @@ def list_tasks(name: str) -> list[dict]:
 
 @frappe.whitelist(methods=["POST"])
 @fresh_reads
+@broker_notify
 def link_contract(name: str, other: str, relation: Literal["Amends", "Renews", "Related"]) -> None:
 	require_enabled()
 	links.link_contract(name, other, relation, Actor(user=frappe.session.user))
@@ -322,6 +354,7 @@ def link_contract(name: str, other: str, relation: Literal["Amends", "Renews", "
 
 @frappe.whitelist(methods=["POST"])
 @fresh_reads
+@broker_notify
 def unlink_contract(name: str, other: str) -> None:
 	require_enabled()
 	links.unlink_contract(name, other, Actor(user=frappe.session.user))
@@ -329,6 +362,7 @@ def unlink_contract(name: str, other: str) -> None:
 
 @frappe.whitelist(methods=["POST"])
 @fresh_reads
+@broker_notify
 def create_amendment(name: str) -> str:
 	require_enabled()
 	return links.create_amendment(name, Actor(user=frappe.session.user))
@@ -336,6 +370,7 @@ def create_amendment(name: str) -> str:
 
 
 @frappe.whitelist()
+@broker_notify
 def get_contract(name: str) -> dict:
 	require_enabled()
 	return contract_view.get_contract(name, frappe.session.user)
@@ -343,6 +378,7 @@ def get_contract(name: str) -> dict:
 
 @frappe.whitelist(methods=["POST"])
 @fresh_reads
+@broker_notify
 def save_draft(name: str, body_html: str, modified: str, title: str | None = None, parties: list | str | None = None,
 		participants: list | str | None = None, private_note: str | None = None) -> dict:
 	require_enabled()
@@ -351,6 +387,7 @@ def save_draft(name: str, body_html: str, modified: str, title: str | None = Non
 
 
 @frappe.whitelist(methods=["POST"])
+@broker_notify
 def attach_file() -> dict:
 	"""Called by upload_file (method=…) with form field `contract`; upload_file has read the file into frappe.local."""
 	require_enabled()
@@ -361,12 +398,14 @@ def attach_file() -> dict:
 
 
 @frappe.whitelist()
+@broker_notify
 def list_attachments(name: str) -> list[dict]:
 	require_enabled()
 	return attachments.list_attachments(name, frappe.session.user)
 
 
 @frappe.whitelist()
+@broker_notify
 def get_file(file_url: str) -> None:
 	"""The file's bytes as a download reply, after attachments.read_file checked the caller can read its contract."""
 	require_enabled()
@@ -375,6 +414,7 @@ def get_file(file_url: str) -> None:
 
 
 @frappe.whitelist()
+@broker_notify
 def download_pdf(name: str) -> None:
 	"""The signed copy (Completed) or a Draft preview, as a download reply."""
 	require_enabled()
@@ -383,6 +423,7 @@ def download_pdf(name: str) -> None:
 
 
 @frappe.whitelist()
+@broker_notify
 def list_staff() -> list[dict]:
 	"""Enabled staff, for picking people on a contract; any Contracts user may list them (saves check each person again)."""
 	require_enabled()
@@ -421,6 +462,7 @@ def _link_reply(fn):
 
 @frappe.whitelist(methods=["POST"])
 @fresh_reads
+@broker_notify
 def get_signing_context(token: str, ip: str | None = None, user_agent: str | None = None) -> dict:
 	require_enabled()
 	return signing.get_signing_context(token, ip, user_agent)
@@ -429,6 +471,7 @@ def get_signing_context(token: str, ip: str | None = None, user_agent: str | Non
 @frappe.whitelist(methods=["POST"])
 @fresh_reads
 @_link_reply
+@broker_notify
 def save_signer_fields(token: str, values: dict | str, ip: str | None = None, user_agent: str | None = None) -> dict:
 	require_enabled()
 	return signing.save_signer_fields(token, frappe.parse_json(values), ip, user_agent)
@@ -437,6 +480,7 @@ def save_signer_fields(token: str, values: dict | str, ip: str | None = None, us
 @frappe.whitelist(methods=["POST"])
 @fresh_reads
 @_link_reply
+@broker_notify
 def update_my_details(token: str, details: dict | str, ip: str | None = None, user_agent: str | None = None) -> dict:
 	require_enabled()
 	return signing.update_my_details(token, frappe.parse_json(details), ip, user_agent)
@@ -445,6 +489,7 @@ def update_my_details(token: str, details: dict | str, ip: str | None = None, us
 @frappe.whitelist(methods=["POST"])
 @fresh_reads
 @_link_reply
+@broker_notify
 def request_sms_code(token: str) -> dict:
 	require_enabled()
 	return signing.request_sms_code(token)
@@ -453,6 +498,7 @@ def request_sms_code(token: str) -> dict:
 @frappe.whitelist(methods=["POST"])
 @fresh_reads
 @_link_reply
+@broker_notify
 def sign(token: str, method: str, ip: str | None = None, user_agent: str | None = None, otp: str | None = None,
 		signature_image: str | None = None) -> dict:
 	require_enabled()
@@ -463,6 +509,7 @@ def sign(token: str, method: str, ip: str | None = None, user_agent: str | None 
 @frappe.whitelist(methods=["POST"])
 @fresh_reads
 @_link_reply
+@broker_notify
 def decline(token: str, reason: str, ip: str | None = None) -> dict:
 	require_enabled()
 	return signing.decline(token, reason, ip)
@@ -471,12 +518,14 @@ def decline(token: str, reason: str, ip: str | None = None) -> dict:
 @frappe.whitelist(methods=["POST"])
 @fresh_reads
 @_link_reply
+@broker_notify
 def get_signed_file(token: str) -> dict:
 	require_enabled()
 	return signing.get_signed_file(token)
 
 
 @frappe.whitelist(methods=["POST"])
+@broker_notify
 def get_signing_file(token: str, file_url: str) -> None:
 	"""A file attached to the signer's contract (an image in the text) as a download reply."""
 	require_enabled()
@@ -489,6 +538,7 @@ def get_signing_file(token: str, file_url: str) -> None:
 
 @frappe.whitelist(methods=["POST"])
 @fresh_reads
+@broker_notify
 def collect_due_notifications() -> dict:
 	"""The daily tick: expiries, reminders, renewal alerts and late signed copies, as notify items."""
 	require_broker()
@@ -498,6 +548,7 @@ def collect_due_notifications() -> dict:
 
 
 @frappe.whitelist(methods=["POST"])
+@broker_notify
 def ack_delivered(participant: str) -> None:
 	"""pw-server emailed this signer's link (args as contractNotifier sends them)."""
 	require_broker()
