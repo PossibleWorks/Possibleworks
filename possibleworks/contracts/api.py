@@ -7,7 +7,7 @@ from typing import Literal
 
 import frappe
 
-from possibleworks.contracts import activity, attachments, contract_view, creation, drafts, links, people, sharing, status, tasks, values as contract_values, versions
+from possibleworks.contracts import activity, attachments, contract_view, creation, drafts, links, people, sending, sharing, status, tasks, values as contract_values, versions
 from possibleworks.contracts.access import (
 	CONTRACT,
 	PREVIEWABLE,
@@ -250,6 +250,24 @@ def decide_task(task: str, decision: Literal["Approve", "Reject", "Done"], comme
 def submit_for_approval(name: str) -> dict:
 	require_enabled()
 	return status.submit_for_approval(name, Actor(user=frappe.session.user))
+
+
+@frappe.whitelist(methods=["POST"])
+def send_for_signing(name: str, message: str | None = None) -> dict:
+	require_enabled()
+	return sending.send_for_signing(name, Actor(user=frappe.session.user), message)
+
+
+@frappe.whitelist(methods=["POST"])
+def withdraw(name: str, reason: str) -> dict:
+	require_enabled()
+	return sending.withdraw(name, Actor(user=frappe.session.user), reason)
+
+
+@frappe.whitelist(methods=["POST"])
+def resend(name: str, participant: str) -> dict:
+	require_enabled()
+	return sending.resend(name, Actor(user=frappe.session.user), participant)
 
 
 @frappe.whitelist()

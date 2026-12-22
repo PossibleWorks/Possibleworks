@@ -42,7 +42,7 @@ def check_definition(doc) -> None:
 			frappe.throw(_("Access refers to an unknown role {0}").format(a.role_key))
 
 	_check_text_fields(doc, fields, roles)
-	_check_signing_order(doc, roles)
+	check_signing_order(doc)
 
 
 def _check_unique(rows, key: str, kind: str) -> None:
@@ -66,9 +66,12 @@ def _check_text_fields(doc, fields, roles) -> None:
 		frappe.throw(_("Conditional text cannot depend on a hidden field"))
 
 
-def _check_signing_order(doc, roles) -> None:
-	signers = [r for r in doc.roles if r.is_signer]
+def check_signing_order(doc, signers=None) -> None:
+	"""A signer whose role fills fields signs before everyone else. `signers` defaults to the signer roles;
+	sending passes the signer participants, whose own order decides the turns."""
+	labels = {r.role_key: r.label for r in doc.roles}
+	signers = [r for r in doc.roles if r.is_signer] if signers is None else signers
 	fillers = {a.role_key for a in doc.field_access if a.access == "Write"}
 	for r in signers:
-		if r.role_key in fillers and any(o.sign_order <= r.sign_order for o in signers if o is not r):
-			frappe.throw(_("{0} fills fields, so {0} must sign first").format(r.label))
+		if r.role_key in fillers and any((o.sign_order or 0) <= (r.sign_order or 0) for o in signers if o is not r):
+			frappe.throw(_("{0} fills fields, so {0} must sign first").format(labels.get(r.role_key) or r.role_key))

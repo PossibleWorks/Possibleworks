@@ -23,6 +23,11 @@ def _approvals(name: str, **filters) -> list:
 		fields=["name", "assignee", "status"])
 
 
+def unapproved_blocking(name: str) -> list:
+	"""Blocking approvals not approved yet (open or rejected): any one of them keeps the contract from being sent."""
+	return [t for t in _approvals(name, blocks_signing=1) if t.status != "Approved"]
+
+
 def _next_status(doc) -> str:
 	"""Draft stays Draft until submitted; a rejected blocking approval sends it back; otherwise Ready once all are approved."""
 	blocking = [t.status for t in _approvals(doc.name, blocks_signing=1)]

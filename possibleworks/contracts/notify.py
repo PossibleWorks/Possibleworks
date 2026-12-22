@@ -4,9 +4,11 @@
 """NotifyItem builders. Frappe never sends anything itself: replies carry {"notify": [...]} and pw-server delivers them."""
 
 import frappe
+from frappe import _
 from frappe.utils import get_fullname
 
 from possibleworks.contracts.settings import get_settings
+from possibleworks.utils.portal_links import build_portal_url
 
 
 def _email_of(user: str) -> str:
@@ -37,3 +39,18 @@ def to_staff(user: str, template: str, doc, sender: str | None, **extra) -> list
 	"""A staff user gets an email and an in-app card, both linking to the contract in the app."""
 	data = {**contract_data(doc, sender), "url": contract_url(doc.name), **extra}
 	return [email(_email_of(user), template, **data), inapp(user, template, **data)]
+
+
+def sign_request(doc, row, raw_token: str, sender: str | None, message: str | None = None) -> list[dict]:
+	"""A signer's link by email, acked so pw-server can mark it delivered. A staff signer also gets an in-app card to
+	the app page. The raw token goes only into the email's url, never into in-app (browser-bound) data."""
+	link = build_portal_url(get_settings().portal_base_url, "sign", frappe.defaults.get_global_default("company"),
+		raw_token, label="Contract signing link", base_setting="Contract Signing URL")
+	if not link:
+		frappe.throw(_("Signing links can't be built yet. Set the Contract Signing URL in Possibleworks Settings "
+			"and the company's tenant id."))
+	data = {**contract_data(doc, sender), "message": message or None}
+	items = [{**email(_email_of(row.user) if row.user else row.email, "sign_request", **data, url=link), "ack": {"participant": row.name}}]
+	if row.user:
+		items.append(inapp(row.user, "sign_request", **data, url=contract_url(doc.name)))
+	return items

@@ -235,10 +235,19 @@ def _check_signing_people(doc, stored) -> None:
 				old.get("full_name") or old.get("email") or old.get("user")), frappe.PermissionError)
 
 
+def _check_body_lock(doc, stored) -> None:
+	"""Sending locks the text for every save, server flows included; withdrawing (back to Draft) unlocks it."""
+	before = doc.get_doc_before_save() if stored else None
+	if before and stored.status not in EDITABLE_STATUSES and (before.body_html or "") != (doc.body_html or ""):
+		frappe.throw(frappe._("The text of a sent contract can't change. Withdraw it first."), frappe.PermissionError)
+
+
 def check_contract_changes(doc, stored, user: str | None = None) -> None:
-	"""Called first in validate with the stored state (None for a new contract). On every client save: locked columns
+	"""Called first in validate with the stored state (None for a new contract). On every save the sent text stays locked.
+	On every client save: locked columns
 	never change; only admins change the owner; only Full changes who has access or field access."""
 	user = user or frappe.session.user
+	_check_body_lock(doc, stored)
 	if doc.flags.ignore_permissions:
 		return
 	_check_locked_columns(doc, stored)
