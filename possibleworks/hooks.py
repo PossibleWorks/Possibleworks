@@ -152,10 +152,14 @@ doc_events = {
 	# Material Request the same way, but through Purchase Order's own `status_updater`
 	# list, which cannot be extended from another app without overriding the class.
 	# `on_update_after_submit` is needed too: PO's "Update Items" edits qty in place.
+	# after_insert / on_submit also attach the RFQ's stored AI quotation comparison
+	# (finance/quotation_comparison_file.py); on_submit only fills a gap after_insert left.
 	"Purchase Order": {
+		"after_insert": "possibleworks.finance.quotation_comparison_file.attach_to_purchase_order",
 		"on_submit": [
 			"possibleworks.finance.purchase_indent_status.update_from_purchase_order",
 			"possibleworks.finance.budget.enforce_cumulative_budget_on_submit",
+			"possibleworks.finance.quotation_comparison_file.attach_to_purchase_order",
 		],
 		"on_cancel": "possibleworks.finance.purchase_indent_status.update_from_purchase_order",
 		"on_update_after_submit": "possibleworks.finance.purchase_indent_status.update_from_purchase_order",
