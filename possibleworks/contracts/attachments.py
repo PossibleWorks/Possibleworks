@@ -36,6 +36,15 @@ def list_attachments(name: str, user: str) -> list[dict]:
 def read_file(file_url: str, user: str) -> tuple[str, bytes]:
 	"""(file name, bytes) of a file attached to a contract the user can read. Unknown, unattached and
 	forbidden files all get the same PermissionError, so a reply never reveals that a file exists."""
+	return _read(file_url, lambda contract: frappe.has_permission(CONTRACT, "read", contract, user=user))
+
+
+def read_contract_file(name: str, file_url: str) -> tuple[str, bytes]:
+	"""read_file for a signer, who holds a link to contract `name` only: files attached to it (and the logo)."""
+	return _read(file_url, lambda contract: contract == name)
+
+
+def _read(file_url: str, may_read) -> tuple[str, bytes]:
 	if is_file_url(file_url):
 		if file_url == company_logo_url():  # the logo block's image: shown on every contract
 			logo = frappe.db.get_value(FILE, {"file_url": file_url, "is_private": 0})
@@ -43,7 +52,7 @@ def read_file(file_url: str, user: str) -> tuple[str, bytes]:
 				return _bytes(logo)
 		for f in frappe.get_all(FILE, filters={"file_url": file_url, "attached_to_doctype": CONTRACT},
 				fields=["name", "attached_to_name"]):
-			if frappe.db.exists(CONTRACT, f.attached_to_name) and frappe.has_permission(CONTRACT, "read", f.attached_to_name, user=user):
+			if frappe.db.exists(CONTRACT, f.attached_to_name) and may_read(f.attached_to_name):
 				return _bytes(f.name)
 	frappe.throw(_("Not permitted."), frappe.PermissionError)
 

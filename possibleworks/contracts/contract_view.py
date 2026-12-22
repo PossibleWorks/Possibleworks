@@ -7,8 +7,8 @@ import frappe
 from frappe.utils import get_fullname
 
 from possibleworks.contracts.access import CONTRACT, contract_access, contract_can, field_access, require_contract_permission
-from possibleworks.contracts.render import fmt_value, render
-from possibleworks.contracts.render_inputs import build_render_inputs
+from possibleworks.contracts.render import fmt_value
+from possibleworks.contracts.render_inputs import render_visible
 from possibleworks.contracts.sending import default_message
 from possibleworks.contracts.types import PARTY_KEYS, Actor
 
@@ -47,9 +47,8 @@ def get_contract(name: str, user: str) -> dict:
 	doc = frappe.get_doc(CONTRACT, name)
 	access = field_access(doc, Actor(user=user))
 	visible = {k: a for k, a in access.items() if a != "hidden"}
-	values = {f.field_key: f.value for f in doc.fields if f.field_key in visible}
 	# Rendered with the caller's own access, so a hidden chip is dropped (check_definition keeps them out of the text anyway).
-	html = render(doc.body_html, **{**build_render_inputs(doc, values=values), "access": access})
+	values, html = render_visible(doc, access)
 	out = {
 		**{k: doc.get(k) for k in DOC_KEYS},
 		"modified": str(doc.modified),

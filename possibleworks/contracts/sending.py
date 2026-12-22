@@ -80,13 +80,17 @@ def _check_sendable(doc) -> list:
 	return signers
 
 
-def _content_hash(doc) -> str:
-	"""SHA-256 of the full text as sent (every value filled, nothing hidden)."""
-	values = {f.field_key: f.value for f in doc.fields}
-	return hashlib.sha256(render(doc.body_html, **build_render_inputs(doc, values=values)).encode()).hexdigest()
+def full_text(doc) -> str:
+	"""The whole text with every current value filled and nothing hidden: what is sent, signed and printed."""
+	return render(doc.body_html, **build_render_inputs(doc, values={f.field_key: f.value for f in doc.fields}))
 
 
-def _issue_link(doc, row, actor: Actor, message: str | None = None) -> list[dict]:
+def content_hash(doc) -> str:
+	"""SHA-256 of full_text: at send it fixes the sent text, at each signature the text that signer saw."""
+	return hashlib.sha256(full_text(doc).encode()).hexdigest()
+
+
+def issue_link(doc, row, actor: Actor, message: str | None = None) -> list[dict]:
 	"""A fresh token for one signer (hash stored, link not delivered yet) and the items that carry it."""
 	raw, row.token_hash = new_token()
 	row.token_expires_on = get_datetime(f"{doc.expires_on} 23:59:59")
@@ -106,11 +110,11 @@ def send_for_signing(name: str, actor: Actor, message: str | None = None) -> dic
 		row.update(dict.fromkeys(LINK_FIELDS))
 	versions.maybe_snapshot(doc, actor.user, "Before send")
 	valid_for = cint(frappe.db.get_value(TEMPLATE, doc.template, "valid_for_days")) if doc.template else 0
-	doc.update({"status": "Sent", "content_hash": _content_hash(doc), "sent_on": now_datetime(),
+	doc.update({"status": "Sent", "content_hash": content_hash(doc), "sent_on": now_datetime(),
 		"expires_on": add_days(today(), valid_for or DEFAULT_VALID_FOR_DAYS)})
 	turn = current_turn(doc)
 	message = (message or "").strip() or default_message(doc)
-	items = [item for row in turn for item in _issue_link(doc, row, actor, message)]
+	items = [item for row in turn for item in issue_link(doc, row, actor, message)]
 	_save(doc, actor)
 	activity.log(name, "Sent", actor, {"to": [_who(row) for row in turn]})
 	return {"status": doc.status, "notify": items}
@@ -142,7 +146,7 @@ def resend(name: str, actor: Actor, participant: str) -> dict:
 	if row is None:
 		frappe.throw(_("Only a signer whose turn it is can get a new link."))
 	row.replaced_token_hash = row.token_hash
-	items = _issue_link(doc, row, actor, default_message(doc))
+	items = issue_link(doc, row, actor, default_message(doc))
 	_save(doc, actor)
 	activity.log(name, "Resent", actor, {"to": _who(row)})
 	return {"notify": items}

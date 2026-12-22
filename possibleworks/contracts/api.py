@@ -7,7 +7,7 @@ from typing import Literal
 
 import frappe
 
-from possibleworks.contracts import activity, attachments, contract_view, creation, drafts, links, people, sending, sharing, status, tasks, values as contract_values, versions
+from possibleworks.contracts import activity, attachments, contract_view, creation, drafts, links, people, sending, sharing, signing, status, tasks, values as contract_values, versions
 from possibleworks.contracts.access import (
 	CONTRACT,
 	PREVIEWABLE,
@@ -270,6 +270,19 @@ def resend(name: str, participant: str) -> dict:
 	return sending.resend(name, Actor(user=frappe.session.user), participant)
 
 
+@frappe.whitelist(methods=["POST"])
+def sign_as_user(name: str, method: str, otp: str | None = None, signature_image: str | None = None) -> dict:
+	require_enabled()
+	return signing.sign_as_user(name, frappe.session.user, method, otp, signature_image)
+
+
+@frappe.whitelist(methods=["POST"])
+def request_sign_code(name: str) -> dict:
+	"""An SMS code for a staff signer whose method is SMS (the code goes out only in the notify item)."""
+	require_enabled()
+	return signing.request_code_as_user(name, frappe.session.user)
+
+
 @frappe.whitelist()
 def list_tasks(name: str) -> list[dict]:
 	require_enabled()
@@ -341,3 +354,58 @@ def list_staff() -> list[dict]:
 	if not (is_contract_admin(user) or set(people.CONTRACT_ROLES) & set(frappe.get_roles(user))):
 		frappe.throw(frappe._("Not permitted."), frappe.PermissionError)
 	return [{"user": p["user"], "full_name": p["full_name"]} for p in people.list_people()]
+
+
+# Outside signers. Plain whitelist, not allow_guest: only pw-server's public signing route calls these, with the
+# tenant admin key (the RFQ portal pattern). The raw token is the signer's credential; ip and user_agent are the
+# signer's own, passed on by pw-server.
+
+@frappe.whitelist()
+def get_signing_context(token: str, ip: str | None = None, user_agent: str | None = None) -> dict:
+	require_enabled()
+	return signing.get_signing_context(token, ip, user_agent)
+
+
+@frappe.whitelist(methods=["POST"])
+def save_signer_fields(token: str, values: dict | str, ip: str | None = None, user_agent: str | None = None) -> dict:
+	require_enabled()
+	return signing.save_signer_fields(token, frappe.parse_json(values), ip, user_agent)
+
+
+@frappe.whitelist(methods=["POST"])
+def update_my_details(token: str, details: dict | str) -> dict:
+	require_enabled()
+	return signing.update_my_details(token, frappe.parse_json(details))
+
+
+@frappe.whitelist(methods=["POST"])
+def request_sms_code(token: str) -> dict:
+	require_enabled()
+	return signing.request_sms_code(token)
+
+
+@frappe.whitelist(methods=["POST"])
+def sign(token: str, method: str, ip: str | None = None, user_agent: str | None = None, otp: str | None = None,
+		signature_image: str | None = None) -> dict:
+	require_enabled()
+	return signing.sign(token, method, ip, user_agent, otp, signature_image)
+
+
+@frappe.whitelist(methods=["POST"])
+def decline(token: str, reason: str, ip: str | None = None) -> dict:
+	require_enabled()
+	return signing.decline(token, reason, ip)
+
+
+@frappe.whitelist()
+def get_signed_file(token: str) -> dict:
+	require_enabled()
+	return signing.get_signed_file(token)
+
+
+@frappe.whitelist()
+def get_signing_file(token: str, file_url: str) -> None:
+	"""A file attached to the signer's contract (an image in the text) as a download reply."""
+	require_enabled()
+	filename, content = signing.get_signing_file(token, file_url)
+	frappe.response.update({"type": "binary", "filename": filename, "filecontent": content})

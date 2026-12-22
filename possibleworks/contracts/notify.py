@@ -19,6 +19,10 @@ def email(to: str, template: str, **data) -> dict:
 	return {"channel": "email", "to": to, "template": template, "data": data}
 
 
+def sms(to: str, template: str, **data) -> dict:
+	return {"channel": "sms", "to": to, "template": template, "data": data}
+
+
 def inapp(user: str, template: str, **data) -> dict:
 	"""pw-server matches the in-app recipient by email."""
 	return {"channel": "inapp", "to": _email_of(user), "template": template, "data": data}

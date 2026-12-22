@@ -9,6 +9,8 @@ Works on any doc with parties / roles / fields / field_access, so contracts reus
 import frappe
 
 from possibleworks.contracts.access import field_access_for
+from possibleworks.contracts.render import render
+from possibleworks.contracts.types import FieldAcc
 
 
 def build_render_inputs(doc, *, as_role: str | None = None, values: dict | None = None) -> dict:
@@ -21,6 +23,12 @@ def build_render_inputs(doc, *, as_role: str | None = None, values: dict | None 
 		"access": field_access_for(doc, as_role),
 		"logo_url": company_logo_url(),
 	}
+
+
+def render_visible(doc, access: dict[str, FieldAcc]) -> tuple[dict, str]:
+	"""(values, html) for one viewer: only the fields `access` leaves visible, and the text rendered with just those."""
+	values = {f.field_key: f.value for f in doc.fields if access.get(f.field_key, "hidden") != "hidden"}
+	return values, render(doc.body_html, **{**build_render_inputs(doc, values=values), "access": access})
 
 
 def company_logo_url() -> str | None:
