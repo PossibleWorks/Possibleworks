@@ -1,10 +1,21 @@
 # Copyright (c) 2026, Possibleworks and contributors
 # For license information, please see license.txt
 
-"""Participant rows: a user row must be an enabled staff (System User) account. One rule, used on every contract save."""
+"""Who a participant is: a user row must be an enabled staff (System User) account (checked on every contract save);
+an email is one address; a mobile is E.164."""
+
+import re
 
 import frappe
 from frappe import _
+from frappe.utils import validate_email_address
+
+E164 = re.compile(r"^\+[1-9]\d{7,14}$")
+
+
+def is_one_email(email: str) -> bool:
+	"""Exactly one valid address (validate_email_address alone accepts a comma-separated list)."""
+	return not re.search(r"[\s,;]", email) and bool(validate_email_address(email))
 
 
 def require_staff_user(user: str) -> None:

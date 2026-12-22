@@ -7,6 +7,7 @@ import contextlib
 import frappe
 from frappe.utils import cint, get_datetime
 
+from possibleworks.contracts.people import CONTRACT_ROLES
 from possibleworks.contracts.turns import current_turn
 from possibleworks.contracts.types import Access, Actor, FieldAcc
 
@@ -43,14 +44,19 @@ def _cached(key: tuple, read):
 	return cache[key]
 
 
+def _grant_rows(user: str | None = None) -> list[tuple]:
+	"""(lft, rgt, access, user, space) of every direct membership, of one user or of everyone."""
+	return frappe.db.sql(
+		f"""select s.lft, s.rgt, m.access, m.user, s.name from `tab{MEMBER}` m
+		join `tab{SPACE}` s on s.name = m.parent
+		where m.parenttype = %s {"and m.user = %s" if user else ""}""",
+		(SPACE, user) if user else (SPACE,),
+	)
+
+
 def _grants(user: str) -> list[tuple[int, int, str]]:
 	"""(lft, rgt, access) of every space the user is a direct member of."""
-	return _cached(("grants", user), lambda: frappe.db.sql(
-		f"""select s.lft, s.rgt, m.access from `tab{MEMBER}` m
-		join `tab{SPACE}` s on s.name = m.parent
-		where m.parenttype = %s and m.user = %s""",
-		(SPACE, user),
-	))
+	return _cached(("grants", user), lambda: [g[:3] for g in _grant_rows(user)])
 
 
 def _level(lft: int, rgt: int, grants) -> str | None:
@@ -79,6 +85,47 @@ def space_access_many(rows, user: str) -> dict[str, str | None]:
 def require_contract_admin(user: str | None = None) -> None:
 	if not is_contract_admin(user or frappe.session.user):
 		frappe.throw(frappe._("Only a Contract Admin can do this."), frappe.PermissionError)
+
+
+def has_contracts_role(user: str) -> bool:
+	return is_contract_admin(user) or bool(set(CONTRACT_ROLES) & set(frappe.get_roles(user)))
+
+
+def require_contracts_role(user: str | None = None) -> None:
+	if not has_contracts_role(user or frappe.session.user):
+		frappe.throw(frappe._("Not permitted."), frappe.PermissionError)
+
+
+def space_access_report() -> list[dict]:
+	"""Contract Admin only: every member's level on every space, granted on the space itself (direct) or on an
+	ancestor (inherited); a direct grant that is the highest level counts as direct. Admin roles are not listed."""
+	require_contract_admin()
+	spaces = frappe.get_all(SPACE, fields=["name", "space_name", "parent_contract_space", "lft", "rgt"], order_by="lft asc")
+	names = {s.name: s for s in spaces}
+	by_user: dict[str, list] = {}
+	direct: dict[tuple[str, str], list] = {}
+	for lft, rgt, level, user, space in _grant_rows():
+		by_user.setdefault(user, []).append((lft, rgt, level))
+		direct.setdefault((user, space), []).append((lft, rgt, level))
+
+	def path(s) -> str:
+		parts = []
+		while s:
+			parts.append(s.space_name or s.name)
+			s = names.get(s.parent_contract_space)
+		return " / ".join(reversed(parts))
+
+	report = []
+	for s in spaces:
+		where = path(s)
+		for user, grants in sorted(by_user.items()):
+			level = _level(s.lft, s.rgt, grants)
+			if not level:
+				continue
+			own = _level(s.lft, s.rgt, direct.get((user, s.name), []))
+			report.append({"space": s.name, "path": where, "user": user, "access": level,
+				"via": "direct" if own == level else "inherited"})
+	return report
 
 
 def can_create_contracts(user: str) -> bool:

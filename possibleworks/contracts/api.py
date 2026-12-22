@@ -8,15 +8,17 @@ from typing import Literal
 
 import frappe
 
-from possibleworks.contracts import activity, attachments, contract_view, creation, drafts, jobs, links, listing, manage, pdf, people, sending, sharing, signing, status, tasks, values as contract_values, versions
+from possibleworks.contracts import access, activity, attachments, contacts, contract_view, creation, drafts, jobs, links, listing, manage, pdf, people, sending, sharing, signing, status, tasks, values as contract_values, versions
 from possibleworks.contracts.access import (
 	CONTRACT,
 	PREVIEWABLE,
 	SPACE,
 	TEMPLATE,
 	can_create_contracts,
+	has_contracts_role,
 	is_contract_admin,
 	require_contract_admin,
+	require_contracts_role,
 	space_access_many,
 )
 from possibleworks.contracts.broker import broker_notify, require_broker
@@ -72,7 +74,7 @@ def get_contracts_config() -> dict:
 		"is_admin": enabled and is_contract_admin(user),
 		"can_create": enabled and can_create_contracts(user),
 		# Without a role a user only opens contracts shared with them (e.g. an approver), not templates.
-		"has_role": enabled and bool(set(frappe.get_roles(user)) & set(people.CONTRACT_ROLES)),
+		"has_role": enabled and has_contracts_role(user),
 	}
 
 
@@ -483,10 +485,49 @@ def get_render(name: str) -> str:
 def list_staff() -> list[dict]:
 	"""Enabled staff, for picking people on a contract; any Contracts user may list them (saves check each person again)."""
 	require_enabled()
-	user = frappe.session.user
-	if not (is_contract_admin(user) or set(people.CONTRACT_ROLES) & set(frappe.get_roles(user))):
-		frappe.throw(frappe._("Not permitted."), frappe.PermissionError)
+	require_contracts_role()
 	return [{"user": p["user"], "full_name": p["full_name"]} for p in people.list_people()]
+
+
+@frappe.whitelist()
+@broker_notify
+def space_access_report() -> list[dict]:
+	require_enabled()
+	return access.space_access_report()
+
+
+@frappe.whitelist()
+@broker_notify
+def get_my_signing_details() -> dict:
+	require_enabled()
+	require_contracts_role()
+	return contacts.get_signing_details(frappe.session.user)
+
+
+@frappe.whitelist(methods=["POST"])
+@fresh_reads
+@broker_notify
+def save_my_signing_details(full_name: str, title: str | None = None, mobile: str | None = None) -> dict:
+	require_enabled()
+	require_contracts_role()
+	return contacts.save_signing_details(frappe.session.user, full_name, title, mobile)
+
+
+@frappe.whitelist()
+@broker_notify
+def search_contacts(q: str | None = None) -> list[dict]:
+	require_enabled()
+	require_contracts_role()
+	return contacts.search(q)
+
+
+@frappe.whitelist(methods=["POST"])
+@fresh_reads
+@broker_notify
+def save_contact(doc: dict | str) -> str:
+	require_enabled()
+	require_contracts_role()
+	return contacts.save(_parse_doc(doc))
 
 
 def _drop_secrets() -> None:

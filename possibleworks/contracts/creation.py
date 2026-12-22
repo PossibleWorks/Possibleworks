@@ -7,8 +7,8 @@ import frappe
 from frappe import _
 from frappe.utils import validate_email_address
 
-from possibleworks.contracts import pdf_source
-from possibleworks.contracts.access import CONTRACT, TEMPLATE
+from possibleworks.contracts import contacts, pdf_source
+from possibleworks.contracts.access import CONTRACT, TEMPLATE, require_contracts_role
 from possibleworks.contracts.attachments import FILE, file_bytes
 from possibleworks.contracts.sanitize import is_file_url, sanitize
 from possibleworks.contracts.templates import CHILD_FIELDS, template_dict
@@ -28,11 +28,16 @@ def participant_row(data, roles: dict) -> dict:
 	if access not in ACCESS_LEVELS:
 		frappe.throw(_("Participant access must be one of {0}.").format(", ".join(ACCESS_LEVELS)))
 	row = {"access": access, **{k: data[k] for k in PERSON_KEYS if data.get(k)}}
-	# A user row is checked (enabled staff) by the contract's validate.
-	if not row.get("user"):
+	# A user row is checked (enabled staff) by the contract's validate; their signing details fill what was not sent.
+	if row.get("user"):
+		row = {**contacts.staff_prefill(row["user"]), **row}
+	else:
 		if not (row.get("email") and row.get("full_name")):
 			frappe.throw(_("A participant needs a user, or an email and a full name."))
 		validate_email_address(row["email"], throw=True)
+		if data.get("save_contact"):  # "Save as contact" in the person picker
+			require_contracts_role()
+			contacts.save(row)
 	if data.get("role_key"):
 		role = roles.get(data["role_key"])
 		if not role:

@@ -7,15 +7,15 @@ logged or returned to a browser: rows keep their SHA-256 and codes leave only in
 
 import base64
 import binascii
-import re
 from datetime import timedelta
 
 import frappe
 from frappe import _
-from frappe.utils import add_days, cint, get_datetime, now_datetime, validate_email_address
+from frappe.utils import add_days, cint, get_datetime, now_datetime
 
 from possibleworks.contracts import activity, attachments, notify, pdf
 from possibleworks.contracts.access import CONTRACT, EDITABLE_STATUSES, PARTICIPANT, field_access, is_frozen, unfilled_required
+from possibleworks.contracts.participants import is_one_email
 from possibleworks.contracts.render_inputs import render_visible
 from possibleworks.contracts.sending import content_hash, default_message, issue_link, mask_mobile, who
 from possibleworks.contracts.settings import get_settings
@@ -165,7 +165,7 @@ def update_my_details(token: str, details: dict, ip: str | None = None, user_age
 	clean = {k: str(v or "").strip() for k, v in details.items()}
 	if "full_name" in clean and not clean["full_name"]:
 		frappe.throw(_("Enter your name."))
-	if "email" in clean and (re.search(r"[\s,;]", clean["email"]) or not validate_email_address(clean["email"])):
+	if "email" in clean and not is_one_email(clean["email"]):
 		frappe.throw(_("Enter one valid email address."))
 	row.update({k: clean[k] for k in DETAIL_KEYS if k in clean})
 	if party_values := {k: clean[k] for k in PARTY_DETAIL_KEYS if k in clean}:

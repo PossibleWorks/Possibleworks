@@ -5,7 +5,6 @@
 the notify items pw-server emails; the participant row keeps the SHA-256 hash."""
 
 import hashlib
-import re
 
 import frappe
 from frappe import _
@@ -15,6 +14,7 @@ from possibleworks.contracts import activity, attachments, notify, status, versi
 from possibleworks.contracts.access import (CONTRACT, EDITABLE_STATUSES, PARTICIPANT, SENDABLE_STATUSES, TEMPLATE,
 	require_contract_permission, unfilled_required)
 from possibleworks.contracts.definition import check_signing_order
+from possibleworks.contracts.participants import E164
 from possibleworks.contracts.render import render
 from possibleworks.contracts.render_inputs import build_render_inputs
 from possibleworks.contracts.turns import current_turn
@@ -22,7 +22,6 @@ from possibleworks.contracts.types import Actor
 from possibleworks.utils.tokens import new_token
 
 DEFAULT_VALID_FOR_DAYS = 30  # the template's own default, for a contract without a template
-E164 = re.compile(r"^\+[1-9]\d{7,14}$")
 # Cleared on withdraw. token_hash stays, so an old link answers "withdrawn" instead of "invalid".
 SIGNING_FIELDS = ("status", "signed_on", "signed_ip", "user_agent", "signature_file", "signed_content_hash",
 	"otp_hash", "otp_expires_on", "otp_attempts")
