@@ -167,7 +167,7 @@ def stored_state(doc) -> frappe._dict:
 			field_access=doc.get("field_access") or [])
 	rows = lambda dt, keys: frappe.get_all(dt, filters={"parent": doc.name, "parenttype": CONTRACT}, fields=list(keys), order_by="idx")
 	return frappe._dict(frappe.db.get_value(CONTRACT, doc.name, ["owner", "space", *LOCKED_CONTRACT_KEYS], as_dict=True),
-		participants=rows(PARTICIPANT, ("name", *PARTICIPANT_KEYS, *LOCKED_PARTICIPANT_KEYS)),
+		participants=rows(PARTICIPANT, ("name", *PARTICIPANT_KEYS, "full_name", "mobile", *LOCKED_PARTICIPANT_KEYS)),
 		field_access=rows("Possibleworks Contract Field Access", FIELD_ACCESS_KEYS))
 
 
@@ -221,6 +221,20 @@ def _check_locked_columns(doc, stored) -> None:
 		frappe.throw(frappe._("Status, sending and signing details change only through their own actions."), frappe.PermissionError)
 
 
+# Who a participant row is; fixed once that person has started signing (viewed, signed or declined).
+SIGNING_PERSON_KEYS = ("user", "email", "full_name", "mobile", "role_key")
+
+
+def _check_signing_people(doc, stored) -> None:
+	"""A row whose stored status is past Pending keeps its person, so a signature never moves to someone else."""
+	started = {p.name: p for p in (stored.participants if stored else []) if (p.get("status") or "Pending") != "Pending"}
+	for row in doc.participants:
+		old = started.get(row.name)
+		if old and any((row.get(k) or "") != (old.get(k) or "") for k in SIGNING_PERSON_KEYS):
+			frappe.throw(frappe._("{0} has started signing, so who they are can't change.").format(
+				old.get("full_name") or old.get("email") or old.get("user")), frappe.PermissionError)
+
+
 def check_contract_changes(doc, stored, user: str | None = None) -> None:
 	"""Called first in validate with the stored state (None for a new contract). On every client save: locked columns
 	never change; only admins change the owner; only Full changes who has access or field access."""
@@ -228,6 +242,7 @@ def check_contract_changes(doc, stored, user: str | None = None) -> None:
 	if doc.flags.ignore_permissions:
 		return
 	_check_locked_columns(doc, stored)
+	_check_signing_people(doc, stored)
 	if doc.is_new() or is_contract_admin(user):
 		return
 	if doc.owner != stored.owner:
@@ -430,4 +445,8 @@ def contract_can(doc, user: str) -> dict[str, bool]:
 		"amend": editor and doc.status == "Completed",
 		"link": can_link(doc.name, user),
 		"versions": editor,
+		"restore": editor and doc.status == "Draft",
+		"submit_for_approval": editor and doc.status == "Draft",
+		"add_task": editor,
+		"attach": editor,
 	}

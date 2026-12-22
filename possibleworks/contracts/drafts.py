@@ -6,9 +6,9 @@ contract's validate (access, definition, approvals) and on_update (versions) rul
 
 import frappe
 from frappe import _
-from frappe.utils import get_fullname
+from frappe.utils import get_datetime, get_fullname
 
-from possibleworks.contracts.access import CONTRACT
+from possibleworks.contracts.access import CONTRACT, EDITABLE_STATUSES
 from possibleworks.contracts.creation import PERSON_KEYS, ROLE_KEYS, participant_row
 from possibleworks.contracts.sanitize import sanitize
 from possibleworks.contracts.types import PARTY_KEYS, Actor, StaleDraftError
@@ -47,9 +47,15 @@ def save_draft(name: str, actor: Actor, body_html: str, modified: str, title: st
 		parties: list | None = None, participants: list | None = None, private_note: str | None = None) -> dict:
 	"""Save as the caller (write = Edit; people changes need Full). `modified` is the copy the caller loaded:
 	a newer stored copy raises StaleDraftError (409). Returns the new modified, the stored body and any re-approval notify items."""
+	try:
+		get_datetime(modified)
+	except Exception:
+		modified = None
 	if not modified:
-		frappe.throw(_("modified is required."))
+		frappe.throw(_("modified must be the timestamp of the copy you loaded."))
 	doc = frappe.get_doc(CONTRACT, name)
+	if doc.status not in EDITABLE_STATUSES:  # the stored status: sending locks the text
+		frappe.throw(_("A {0} contract can no longer be edited.").format(doc.status.lower()))
 	doc.modified = modified  # Frappe's own check_if_latest compares this with the stored copy
 	doc.body_html = sanitize(body_html)
 	if title is not None:
@@ -66,6 +72,7 @@ def save_draft(name: str, actor: Actor, body_html: str, modified: str, title: st
 	try:
 		doc.save()
 	except frappe.TimestampMismatchError:
+		frappe.clear_last_message()  # Frappe's generic "has been modified" message; ours replaces it
 		by = get_fullname(frappe.db.get_value(CONTRACT, name, "modified_by"))
 		frappe.throw(_("{0} saved a newer version. Reload to continue.").format(by), StaleDraftError)
 	# body_html is the cleaned copy as stored, so the page can tell its own save from someone else's.

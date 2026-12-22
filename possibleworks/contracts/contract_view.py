@@ -30,9 +30,13 @@ def _participants(doc) -> list[dict]:
 		for row in _rows(doc.participants, PARTICIPANT_KEYS)]
 
 
-def _links(doc) -> list[dict]:
-	return [{"linked_contract": r.linked_contract, "relation": r.relation,
-		"title": frappe.db.get_value(CONTRACT, r.linked_contract, "title")} for r in doc.links]
+def _links(doc, user: str) -> list[dict]:
+	"""Titles only for linked contracts the caller can read (one permission-filtered query); the number otherwise."""
+	names = [r.linked_contract for r in doc.links]
+	titles = dict(frappe.get_list(CONTRACT, filters={"name": ["in", names]}, fields=["name", "title"], user=user,
+		limit_page_length=0, as_list=True)) if names else {}
+	return [{"linked_contract": r.linked_contract, "relation": r.relation, "title": titles.get(r.linked_contract)}
+		for r in doc.links]
 
 
 def get_contract(name: str, user: str) -> dict:
@@ -56,7 +60,7 @@ def get_contract(name: str, user: str) -> dict:
 		"participants": _participants(doc),
 		"fields": _rows([f for f in doc.fields if f.field_key in visible], FIELD_KEYS),
 		"field_values": values,
-		"links": _links(doc),
+		"links": _links(doc, user),
 	}
 	if doc.owner == user:
 		out["private_note"] = doc.private_note

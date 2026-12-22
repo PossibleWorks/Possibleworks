@@ -287,8 +287,10 @@ def save_draft(name: str, body_html: str, modified: str, title: str | None = Non
 def attach_file() -> dict:
 	"""Called by upload_file (method=…) with form field `contract`; upload_file has read the file into frappe.local."""
 	require_enabled()
-	return attachments.attach(frappe.form_dict.contract, frappe.local.uploaded_filename,
-		frappe.local.uploaded_file, frappe.session.user)
+	if not frappe.form_dict.get("contract"):
+		frappe.throw(frappe._("contract is required."))
+	return attachments.attach(frappe.form_dict.contract, getattr(frappe.local, "uploaded_filename", None),
+		getattr(frappe.local, "uploaded_file", None), frappe.session.user)
 
 
 @frappe.whitelist()
