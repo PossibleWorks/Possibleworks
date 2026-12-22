@@ -242,3 +242,9 @@ def decide_task(task: str, decision: Literal["Approve", "Reject", "Done"], comme
 def submit_for_approval(name: str) -> dict:
 	require_enabled()
 	return status.submit_for_approval(name, Actor(user=frappe.session.user))
+
+
+@frappe.whitelist()
+def list_tasks(name: str) -> list[dict]:
+	require_enabled()
+	return tasks.list_tasks(name, frappe.session.user)

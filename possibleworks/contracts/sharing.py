@@ -55,5 +55,7 @@ def share(name: str, people: list[dict], actor: Actor) -> dict:
 	doc = frappe.get_doc(CONTRACT, name)
 	if contract_access(doc, actor.user) != "Full":
 		frappe.throw(_("Only someone with Full access can share this contract."), frappe.PermissionError)
-	rows = grant(doc, [participant_row(p, {}) for p in people], actor)
+	# One entry per person (the last wins), so a repeated person gets one row and one notice.
+	unique = {p.get("user") or p["email"].lower(): p for p in (participant_row(p, {}) for p in people)}
+	rows = grant(doc, list(unique.values()), actor)
 	return {"notify": [item for row in rows for item in _shared_notice(row, doc, actor.user)]}

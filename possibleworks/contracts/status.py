@@ -8,7 +8,7 @@ import frappe
 from frappe import _
 from frappe.utils import cint
 
-from possibleworks.contracts import activity, notify
+from possibleworks.contracts import activity, notify, tasks
 from possibleworks.contracts.access import CONTRACT, TASK, require_contract_permission, row_signature
 from possibleworks.contracts.types import Actor
 
@@ -32,12 +32,6 @@ def _next_status(doc) -> str:
 	return "Ready" if all(s == "Approved" for s in blocking) else "Waiting for approval"
 
 
-def _reopen(tasks) -> None:
-	# A sanctioned server write (the task controller refuses any other save).
-	for t in tasks:
-		frappe.db.set_value(TASK, t.name, "status", "Open")
-
-
 def recompute(doc) -> None:
 	"""Set the status from the tasks and save the contract if it changed (a server flow; callers checked access)."""
 	if doc.status in FINAL:
@@ -58,15 +52,15 @@ def content_changed(before, doc) -> bool:
 
 
 def on_content_change(doc) -> None:
-	"""Called from the contract's validate when content_changed: approved blocking approvals reopen and the
-	status follows (saved with the contract itself)."""
+	"""Called from the contract's validate when content_changed: every approved approval reopens and the status
+	follows (saved with the contract itself). Once submitted, the approvers are asked again: validate cannot reply,
+	so the items go in doc.flags.notify for the saving API to return."""
 	if doc.status in FINAL:
 		return
-	actor = doc.flags.contract_actor or Actor(user=frappe.session.user)
-	approved = _approvals(doc.name, blocks_signing=1, status="Approved")
-	_reopen(approved)
-	for t in approved:
-		activity.log(doc.name, "Approval requested", actor, {"task": t.name, "reason": "Content changed"})
+	approved = _approvals(doc.name, status="Approved")
+	tasks.reopen(approved)
+	if approved and doc.status != "Draft":
+		doc.flags.notify = request_approval(doc, approved, doc.flags.contract_actor or Actor(user=frappe.session.user))
 	doc.status = _next_status(doc)
 
 
@@ -81,11 +75,11 @@ def request_approval(doc, tasks, actor: Actor) -> list[dict]:
 
 def submit_for_approval(name: str, actor: Actor) -> dict:
 	"""Edit or Full, Draft only. Rejected approvals are asked again; with no open blocking approval the contract is Ready."""
-	require_contract_permission(name, "write", actor.user)
 	doc = frappe.get_doc(CONTRACT, name, for_update=True)
+	require_contract_permission(name, "write", actor.user)
 	if doc.status != "Draft":
 		frappe.throw(_("Only a draft contract can be submitted for approval."))
-	_reopen(_approvals(name, status="Rejected"))
+	tasks.reopen(_approvals(name, status="Rejected"))
 	doc.status = "Waiting for approval"
 	doc.status = _next_status(doc)
 	doc.flags.contract_actor = actor

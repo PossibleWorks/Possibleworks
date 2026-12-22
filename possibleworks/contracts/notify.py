@@ -33,7 +33,7 @@ def contract_data(doc, sender: str | None) -> dict:
 	return {"contract_title": doc.title, "sender_name": get_fullname(sender) if sender else None}
 
 
-def to_staff(user: str, template: str, doc, sender: str | None) -> list[dict]:
+def to_staff(user: str, template: str, doc, sender: str | None, **extra) -> list[dict]:
 	"""A staff user gets an email and an in-app card, both linking to the contract in the app."""
-	data = {**contract_data(doc, sender), "url": contract_url(doc.name)}
+	data = {**contract_data(doc, sender), "url": contract_url(doc.name), **extra}
 	return [email(_email_of(user), template, **data), inapp(user, template, **data)]

@@ -28,6 +28,6 @@ class PossibleworksContract(Document):
 		# A sent or signed contract keeps its audit trail; only server flows (ignore_permissions) may delete one.
 		if self.status != "Draft" and not self.flags.ignore_permissions:
 			frappe.throw(_("Only a draft contract can be deleted."))
-		# History rows refuse deletion on their own and tasks have no delete permission; a plain SQL delete drops them with their contract.
+		# These rows refuse deletion on their own; a plain SQL delete is the sanctioned way to drop them with their contract.
 		for dt in (VERSION, ACTIVITY, TASK):
 			frappe.db.delete(dt, {"possibleworks_contract": self.name})

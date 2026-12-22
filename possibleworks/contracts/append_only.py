@@ -9,6 +9,13 @@ import frappe
 from frappe.model.document import Document
 
 
+def refuse_delete(doc) -> None:
+	"""on_trash guard for contract-owned rows: only Frappe itself deletes them (install, migrate, uninstall)."""
+	flags = frappe.flags
+	if not (flags.in_install or flags.in_migrate or flags.in_uninstall):
+		frappe.throw(frappe._("{0} rows cannot be deleted.").format(doc.doctype), frappe.PermissionError)
+
+
 class AppendOnly(Document):
 	def before_insert(self):
 		# Only the sanctioned writers set this flag, so not even ignore_permissions callers (REST as Administrator) can forge a row.
@@ -20,6 +27,4 @@ class AppendOnly(Document):
 			frappe.throw(frappe._("{0} rows cannot be changed.").format(self.doctype), frappe.PermissionError)
 
 	def on_trash(self):
-		flags = frappe.flags
-		if not (flags.in_install or flags.in_migrate or flags.in_uninstall):
-			frappe.throw(frappe._("{0} rows cannot be deleted.").format(self.doctype), frappe.PermissionError)
+		refuse_delete(self)
