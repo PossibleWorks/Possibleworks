@@ -7,12 +7,14 @@ from typing import Literal
 
 import frappe
 
-from possibleworks.contracts import creation, people, values as contract_values
+from possibleworks.contracts import activity, creation, people, values as contract_values, versions
 from possibleworks.contracts.access import (
+	ACTIVITY,
 	CONTRACT,
 	PREVIEWABLE,
 	SPACE,
 	TEMPLATE,
+	VERSION,
 	can_create_contracts,
 	is_contract_admin,
 	require_contract_admin,
@@ -199,3 +201,30 @@ def set_field_values(name: str, values: dict | str) -> None:
 	require_enabled()
 	frappe.get_doc(CONTRACT, name).check_permission("read")
 	contract_values.set_field_values(name, Actor(user=frappe.session.user), frappe.parse_json(values))
+
+
+def _readable_contract(name: str) -> None:
+	frappe.get_doc(CONTRACT, name).check_permission("read")
+
+
+@frappe.whitelist()
+def list_versions(name: str) -> list[dict]:
+	"""Metadata only: bodies and values stay server side, since a version holds every field."""
+	require_enabled()
+	_readable_contract(name)
+	return frappe.get_list(VERSION, filters={"possibleworks_contract": name}, fields=["name", "version_no", "reason", "saved_by", "saved_on"],
+		order_by="version_no desc", limit_page_length=0)
+
+
+@frappe.whitelist(methods=["POST"])
+def restore_version(version: str) -> None:
+	require_enabled()
+	versions.restore_version(version, Actor(user=frappe.session.user))
+
+
+@frappe.whitelist()
+def list_activity(name: str) -> list[dict]:
+	require_enabled()
+	_readable_contract(name)
+	return frappe.get_list(ACTIVITY, filters={"possibleworks_contract": name}, fields=["name", "action", "user", "participant", "occurred_on", "details"],
+		order_by="occurred_on desc, creation desc", limit_page_length=0)

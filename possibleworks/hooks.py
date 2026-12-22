@@ -103,6 +103,8 @@ permission_query_conditions = {
 	"Contract Space": "possibleworks.contracts.access.space_query_conditions",
 	"Possibleworks Contract Template": "possibleworks.contracts.access.template_query_conditions",
 	"Possibleworks Contract": "possibleworks.contracts.access.contract_query_conditions",
+	"Possibleworks Contract Version": "possibleworks.contracts.access.version_query_conditions",
+	"Possibleworks Contract Activity": "possibleworks.contracts.access.activity_query_conditions",
 }
 
 has_permission = {
@@ -110,6 +112,8 @@ has_permission = {
 	"Contract Space": "possibleworks.contracts.access.space_has_permission",
 	"Possibleworks Contract Template": "possibleworks.contracts.access.template_has_permission",
 	"Possibleworks Contract": "possibleworks.contracts.access.contract_has_permission",
+	"Possibleworks Contract Version": "possibleworks.contracts.access.history_has_permission",
+	"Possibleworks Contract Activity": "possibleworks.contracts.access.history_has_permission",
 }
 
 after_install = "possibleworks.setup.after_install.set_default_branding"
@@ -134,7 +138,11 @@ website_context = {
 # ---------------
 # Hook on document methods and events
 
+# A contract's own delete removes its (insert-only) history rows; the link check must not block it.
+ignore_links_on_delete = ["Possibleworks Contract Version", "Possibleworks Contract Activity"]
+
 doc_events = {
+	"Possibleworks Contract": {"on_update": "possibleworks.contracts.events.on_contract_update"},
 	"Leave Application": {
 		"before_validate": "possibleworks.request_overlap.validate_no_attendance_request_overlap",
 		"validate": "possibleworks.leave_application.validate_custom_attachments_required",

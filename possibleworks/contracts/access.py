@@ -340,3 +340,29 @@ def contract_query_conditions(user=None) -> str:
 	if in_space != "1=0":
 		parts.append(in_space)
 	return "(" + " or ".join(parts) + ")"
+
+
+VERSION = "Possibleworks Contract Version"
+ACTIVITY = "Possibleworks Contract Activity"
+
+
+def history_has_permission(doc, ptype=None, user=None) -> bool:
+	"""Versions and activity (hooks.py): readable exactly when their contract is; never written through permissions."""
+	user = user or frappe.session.user
+	if ptype not in (None, "read", "select") or not doc.get("possibleworks_contract"):
+		return False
+	return contract_has_permission(frappe.get_doc(CONTRACT, doc.possibleworks_contract), "read", user)
+
+
+def _history_conditions(doctype: str, user) -> str:
+	"""Rows whose contract the user can see (the contract's own conditions, as a subquery)."""
+	cond = contract_query_conditions(user)
+	return f"`tab{doctype}`.`possibleworks_contract` in (select `name` from `tab{CONTRACT}` where {cond})" if cond else ""
+
+
+def version_query_conditions(user=None) -> str:
+	return _history_conditions(VERSION, user)
+
+
+def activity_query_conditions(user=None) -> str:
+	return _history_conditions(ACTIVITY, user)

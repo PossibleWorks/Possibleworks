@@ -1,0 +1,90 @@
+{
+ "actions": [],
+ "creation": "2026-12-22 00:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "possibleworks_contract",
+  "version_no",
+  "reason",
+  "saved_by",
+  "saved_on",
+  "body_html",
+  "field_values_json"
+ ],
+ "fields": [
+  {
+   "fieldname": "possibleworks_contract",
+   "fieldtype": "Link",
+   "label": "Contract",
+   "options": "Possibleworks Contract",
+   "reqd": 1,
+   "in_list_view": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "version_no",
+   "fieldtype": "Int",
+   "label": "Version No",
+   "reqd": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "reason",
+   "fieldtype": "Select",
+   "label": "Reason",
+   "options": "Autosave\nBefore send\nRestored",
+   "reqd": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "saved_by",
+   "fieldtype": "Data",
+   "label": "Saved By",
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "saved_on",
+   "fieldtype": "Datetime",
+   "label": "Saved On",
+   "reqd": 1
+  },
+  {
+   "fieldname": "body_html",
+   "fieldtype": "Long Text",
+   "label": "Body"
+  },
+  {
+   "fieldname": "field_values_json",
+   "fieldtype": "Long Text",
+   "label": "Field Values"
+  }
+ ],
+ "links": [],
+ "module": "Contracts",
+ "name": "Possibleworks Contract Version",
+ "owner": "Administrator",
+ "modified": "2026-12-22 00:00:00.000000",
+ "modified_by": "Administrator",
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1
+  },
+  {
+   "role": "Contract Admin",
+   "read": 1
+  },
+  {
+   "role": "Contract User",
+   "read": 1
+  },
+  {
+   "role": "Desk User",
+   "read": 1
+  }
+ ],
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "read_only": 1
+}

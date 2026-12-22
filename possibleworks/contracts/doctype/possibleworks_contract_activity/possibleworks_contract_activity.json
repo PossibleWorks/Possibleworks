@@ -1,0 +1,95 @@
+{
+ "actions": [],
+ "creation": "2026-12-22 00:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "possibleworks_contract",
+  "action",
+  "user",
+  "participant",
+  "occurred_on",
+  "ip",
+  "user_agent",
+  "details"
+ ],
+ "fields": [
+  {
+   "fieldname": "possibleworks_contract",
+   "fieldtype": "Link",
+   "label": "Contract",
+   "options": "Possibleworks Contract",
+   "reqd": 1,
+   "in_list_view": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "action",
+   "fieldtype": "Select",
+   "label": "Action",
+   "options": "Created\nEdited\nField filled\nShared\nApproval requested\nApproved\nRejected\nSent\nViewed\nSigned\nDeclined\nReminder sent\nWithdrawn\nResent\nCompleted\nDownloaded\nRestored\nLinked\nExpired\nPDF failed",
+   "reqd": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "user",
+   "fieldtype": "Data",
+   "label": "User",
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "participant",
+   "fieldtype": "Data",
+   "label": "Participant"
+  },
+  {
+   "fieldname": "occurred_on",
+   "fieldtype": "Datetime",
+   "label": "Occurred On",
+   "reqd": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "ip",
+   "fieldtype": "Data",
+   "label": "IP"
+  },
+  {
+   "fieldname": "user_agent",
+   "fieldtype": "Small Text",
+   "label": "User Agent"
+  },
+  {
+   "fieldname": "details",
+   "fieldtype": "Long Text",
+   "label": "Details"
+  }
+ ],
+ "links": [],
+ "module": "Contracts",
+ "name": "Possibleworks Contract Activity",
+ "owner": "Administrator",
+ "modified": "2026-12-22 00:00:00.000000",
+ "modified_by": "Administrator",
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1
+  },
+  {
+   "role": "Contract Admin",
+   "read": 1
+  },
+  {
+   "role": "Contract User",
+   "read": 1
+  },
+  {
+   "role": "Desk User",
+   "read": 1
+  }
+ ],
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "read_only": 1
+}
