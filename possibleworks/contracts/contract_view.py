@@ -10,6 +10,7 @@ from possibleworks.contracts.access import CONTRACT, contract_access, contract_c
 from possibleworks.contracts.render import fmt_value
 from possibleworks.contracts.render_inputs import render_visible
 from possibleworks.contracts.sending import default_message
+from possibleworks.contracts.signing import turn_method
 from possibleworks.contracts.types import PARTY_KEYS, Actor
 
 DOC_KEYS = ("name", "title", "space", "template", "status", "owner", "creation", "sent_on", "expires_on",
@@ -49,6 +50,7 @@ def get_contract(name: str, user: str) -> dict:
 	visible = {k: a for k, a in access.items() if a != "hidden"}
 	# Rendered with the caller's own access, so a hidden chip is dropped (check_definition keeps them out of the text anyway).
 	values, html = render_visible(doc, access)
+	can = contract_can(doc, user)
 	out = {
 		**{k: doc.get(k) for k in DOC_KEYS},
 		"modified": str(doc.modified),
@@ -65,8 +67,11 @@ def get_contract(name: str, user: str) -> dict:
 			if f.fieldtype == "Number" and values.get(f.field_key) not in (None, "")},
 		"links": _links(doc, user),
 		"default_message": default_message(doc),  # pre-fills the send form
+		"has_signed_copy": bool(doc.signed_pdf),
+		# The method the Sign button signs with (None when it isn't the caller's turn); the server's rule, not a guess.
+		"my_signature_method": turn_method(doc, user) if can["sign"] else None,
 	}
 	if doc.owner == user:
 		out["private_note"] = doc.private_note
-	return {"doc": out, "my_access": contract_access(doc, user), "my_field_access": visible, "can": contract_can(doc, user),
+	return {"doc": out, "my_access": contract_access(doc, user), "my_field_access": visible, "can": can,
 		"me": user}

@@ -82,6 +82,17 @@ def resolve_link(token: str, for_update: bool = False) -> tuple:
 	return doc, row
 
 
+def method_of(row) -> str:
+	"""A signer row's signature method; an unset one signs by Click."""
+	return row.signature_method or "Click"
+
+
+def turn_method(doc, user: str) -> str | None:
+	"""The method `user` signs with now (their signer row in the current turn), or None when it isn't their turn."""
+	row = next((p for p in current_turn(doc) if p.user == user), None)
+	return method_of(row) if row else None
+
+
 def _require_unsigned(row) -> None:
 	if row.status == "Signed":
 		frappe.throw(_("You have already signed this contract."))
@@ -126,10 +137,10 @@ def get_signing_context(token: str, ip: str | None = None, user_agent: str | Non
 		"required": cint(f.required), "access": access[f.field_key], "value": values[f.field_key]}
 		for f in doc.fields if f.field_key in values]
 	my = {"full_name": who(row), "email": row.email or (row.user and frappe.db.get_value("User", row.user, "email")),
-		"mobile_masked": mask_mobile(row.mobile), "signature_method": row.signature_method or "Click",
+		"mobile_masked": mask_mobile(row.mobile), "signature_method": method_of(row),
 		"can_edit_details": not read_only and not _details_block(doc, row)}
 	return {"ok": True, "read_only": read_only, "contract": {"title": doc.title, "html": html, "source_pdf": doc.source_pdf,
-		"fields": fields, "my": my}}
+		"has_signed_copy": bool(doc.signed_pdf), "fields": fields, "my": my}}
 
 
 def save_signer_fields(token: str, values: dict, ip: str | None = None, user_agent: str | None = None) -> dict:
@@ -308,7 +319,7 @@ def _sign_participant(doc, row, method: str, actor: Actor, otp: str | None = Non
 		frappe.throw(_("It is not your turn to sign yet"))
 	if empty := unfilled_required(doc, {row.role_key}, written=True):
 		frappe.throw(_("Fill {0} before signing.").format(", ".join(empty)))
-	expected = row.signature_method or "Click"
+	expected = method_of(row)
 	if method != expected:
 		frappe.throw(_("This contract is signed with the {0} method.").format(expected))
 	if method == "SMS" and (error := _check_code(row, otp)):
