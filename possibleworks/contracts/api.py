@@ -472,6 +472,14 @@ def download_pdf(name: str) -> None:
 
 @frappe.whitelist()
 @broker_notify
+def get_render(name: str) -> str:
+	"""The contract as self-contained HTML for the caller (their field access), which pw-server turns into a Word file."""
+	require_enabled()
+	return pdf.export_html(name, frappe.session.user)
+
+
+@frappe.whitelist()
+@broker_notify
 def list_staff() -> list[dict]:
 	"""Enabled staff, for picking people on a contract; any Contracts user may list them (saves check each person again)."""
 	require_enabled()

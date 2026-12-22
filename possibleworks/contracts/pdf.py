@@ -85,8 +85,8 @@ def contract_html(doc) -> str:
 def download(name: str, user: str) -> tuple[str, bytes]:
 	"""(file name, bytes) for someone who can read the contract: the signed copy once Completed, before that a
 	watermarked preview rendered for this user (fields hidden from them left out, no audit page)."""
-	require_contract_permission(name, "read", user)
-	doc = frappe.get_doc(CONTRACT, name)
+	doc = _readable(name, user)
+	_log_download(doc, user, "pdf")
 	if doc.status == "Completed":
 		found = doc.signed_pdf and attachments.find_contract_file(name, doc.signed_pdf)
 		if not found:
@@ -96,8 +96,32 @@ def download(name: str, user: str) -> tuple[str, bytes]:
 	if doc.source_pdf:
 		content = _append_to_source(doc, _print(_page(doc, _signature_page(doc), watermark=mark)))
 	else:
-		content = _print(_page(doc, render_visible(doc, field_access(doc, Actor(user=user)), signed=True)[1], watermark=mark))
+		content = _print(_page(doc, _visible_body(doc, user), watermark=mark))
 	return f"{name}-draft.pdf", content
+
+
+def export_html(name: str, user: str) -> str:
+	"""The contract as one self-contained HTML page (layout CSS inline, images as data URIs) for the Word export,
+	rendered for this user exactly like the draft preview: fields hidden from them left out. No watermark."""
+	doc = _readable(name, user)
+	if doc.source_pdf:
+		frappe.throw(_("An uploaded PDF can't be exported to Word."))
+	_log_download(doc, user, "docx")
+	return _page(doc, _visible_body(doc, user))
+
+
+def _readable(name: str, user: str):
+	require_contract_permission(name, "read", user)
+	return frappe.get_doc(CONTRACT, name)
+
+
+def _visible_body(doc, user: str) -> str:
+	return render_visible(doc, field_access(doc, Actor(user=user)), signed=True)[1]
+
+
+def _log_download(doc, user: str, fmt: str) -> None:
+	activity.log(doc.name, "Downloaded", Actor(user=user), {"format": fmt})
+	frappe.local.flags.commit = True  # Frappe commits a GET only when asked
 
 
 # Sign a PDF
