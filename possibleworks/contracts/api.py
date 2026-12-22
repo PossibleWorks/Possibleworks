@@ -228,6 +228,12 @@ def share(name: str, people: list | str) -> dict:
 
 
 @frappe.whitelist(methods=["POST"])
+def unshare(name: str, person: dict | str) -> dict:
+	require_enabled()
+	return sharing.unshare(name, frappe.parse_json(person), Actor(user=frappe.session.user))
+
+
+@frappe.whitelist(methods=["POST"])
 def add_task(name: str, task_type: str, assignee: str, due_on: str | None = None, blocks_signing: int = 0,
 		remind_days_before: int | None = None) -> dict:
 	require_enabled()

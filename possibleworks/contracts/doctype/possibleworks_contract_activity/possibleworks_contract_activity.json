@@ -27,7 +27,7 @@
    "fieldname": "action",
    "fieldtype": "Select",
    "label": "Action",
-   "options": "Created\nEdited\nField filled\nShared\nApproval requested\nApproved\nRejected\nSent\nViewed\nSigned\nDeclined\nReminder sent\nWithdrawn\nResent\nCompleted\nDownloaded\nRestored\nLinked\nUnlinked\nExpired\nPDF failed",
+   "options": "Created\nEdited\nField filled\nShared\nUnshared\nApproval requested\nApproved\nRejected\nSent\nViewed\nSigned\nDeclined\nReminder sent\nWithdrawn\nResent\nCompleted\nDownloaded\nRestored\nLinked\nUnlinked\nExpired\nPDF failed",
    "reqd": 1,
    "in_list_view": 1
   },
