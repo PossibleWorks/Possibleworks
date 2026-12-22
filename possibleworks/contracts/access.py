@@ -155,7 +155,7 @@ PARTICIPANT_KEYS = ("user", "email", "access", "role_key", "is_signer", "sign_or
 FIELD_ACCESS_KEYS = ("field_key", "role_key", "access")
 # Set only by server flows (send, sign, remind), which save with ignore_permissions; a client save never changes them.
 LOCKED_CONTRACT_KEYS = ("status", "sent_on", "expires_on", "completed_on", "content_hash", "signed_pdf", "pdf_hash",
-	"source_pdf")
+	"source_pdf", "completed_notice_sent_on")
 LOCKED_PARTICIPANT_KEYS = ("status", "signed_on", "signed_ip", "user_agent", "signature_file", "signed_content_hash",
 	"token_hash", "token_expires_on", "replaced_token_hash", "link_sent_on", "last_reminded_on", "otp_hash",
 	"otp_expires_on", "otp_attempts", "otp_window_start", "otp_send_count")

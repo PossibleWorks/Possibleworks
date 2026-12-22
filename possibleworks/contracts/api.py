@@ -8,7 +8,7 @@ from typing import Literal
 
 import frappe
 
-from possibleworks.contracts import activity, attachments, contract_view, creation, drafts, links, pdf, people, sending, sharing, signing, status, tasks, values as contract_values, versions
+from possibleworks.contracts import activity, attachments, contract_view, creation, drafts, jobs, links, pdf, people, sending, sharing, signing, status, tasks, values as contract_values, versions
 from possibleworks.contracts.access import (
 	CONTRACT,
 	PREVIEWABLE,
@@ -481,3 +481,30 @@ def get_signing_file(token: str, file_url: str) -> None:
 	require_enabled()
 	filename, content = signing.get_signing_file(token, file_url)
 	frappe.response.update({"type": "binary", "filename": filename, "filecontent": content})
+
+
+# Broker only: pw-server calls these with the tenant admin key.
+
+
+def _require_broker() -> None:
+	"""The admin key's user (System Manager). Contract Admins are refused too: collect_due_notifications replies with
+	raw signing links, which pw-server keeps out of browsers but a direct call would not."""
+	if "System Manager" not in frappe.get_roles():
+		frappe.throw(frappe._("Not permitted."), frappe.PermissionError)
+
+
+@frappe.whitelist(methods=["POST"])
+@fresh_reads
+def collect_due_notifications() -> dict:
+	"""The daily tick: expiries, reminders, renewal alerts and late signed copies, as notify items."""
+	_require_broker()
+	if not get_settings().enabled:
+		return {"notify": []}
+	return jobs.collect_due_notifications()
+
+
+@frappe.whitelist(methods=["POST"])
+def ack_delivered(participant: str) -> None:
+	"""pw-server emailed this signer's link (args as contractNotifier sends them)."""
+	_require_broker()
+	sending.mark_delivered(participant)

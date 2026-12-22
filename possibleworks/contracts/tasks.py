@@ -40,6 +40,12 @@ def reopen(rows) -> None:
 		_write(task)
 
 
+def mark_alerted(task, on) -> None:
+	"""A renewal reminder's alert went out (the daily job, which holds the contract lock)."""
+	task.last_alerted_on = on
+	_write(task)
+
+
 def _assigned_notice(doc, task, actor: Actor) -> list[dict]:
 	if task.task_type == "Approval":
 		# A draft asks its approvers on submit_for_approval; a submitted one asks a new approver now.

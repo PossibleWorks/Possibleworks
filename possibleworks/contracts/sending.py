@@ -12,8 +12,8 @@ from frappe import _
 from frappe.utils import add_days, cint, get_datetime, get_fullname, now_datetime, today
 
 from possibleworks.contracts import activity, attachments, notify, status, versions
-from possibleworks.contracts.access import (CONTRACT, EDITABLE_STATUSES, SENDABLE_STATUSES, TEMPLATE, require_contract_permission,
-	unfilled_required)
+from possibleworks.contracts.access import (CONTRACT, EDITABLE_STATUSES, PARTICIPANT, SENDABLE_STATUSES, TEMPLATE,
+	require_contract_permission, unfilled_required)
 from possibleworks.contracts.definition import check_signing_order
 from possibleworks.contracts.render import render
 from possibleworks.contracts.render_inputs import build_render_inputs
@@ -102,12 +102,26 @@ def content_hash(doc) -> str:
 	return hashlib.sha256(full_text(doc).encode()).hexdigest()
 
 
-def issue_link(doc, row, actor: Actor, message: str | None = None) -> list[dict]:
+def issue_link(doc, row, actor: Actor, message: str | None = None, template: str = "sign_request") -> list[dict]:
 	"""A fresh token for one signer (hash stored, link not delivered yet) and the items that carry it."""
 	raw, row.token_hash = new_token()
 	row.token_expires_on = get_datetime(f"{doc.expires_on} 23:59:59")
 	row.link_sent_on = None  # set by ack_delivered once pw-server has emailed it
-	return notify.sign_request(doc, row, raw, actor.user, message)
+	return notify.sign_request(doc, row, raw, actor.user, message, template)
+
+
+def replace_link(doc, row, actor: Actor, message: str | None = None, template: str = "sign_request") -> list[dict]:
+	"""A new link in place of the row's current one, which then answers "replaced" (resend, daily reminders)."""
+	row.replaced_token_hash = row.token_hash or row.replaced_token_hash
+	return issue_link(doc, row, actor, message, template)
+
+
+def mark_delivered(participant: str) -> None:
+	"""pw-server emailed this signer's link (ack_delivered): the reminder clock starts now."""
+	if not frappe.db.exists(PARTICIPANT, {"name": participant, "parenttype": CONTRACT, "is_signer": 1}):
+		frappe.throw(_("Signer {0} not found.").format(participant), frappe.DoesNotExistError)
+	now = now_datetime()
+	frappe.db.set_value(PARTICIPANT, participant, {"link_sent_on": now, "last_reminded_on": now}, update_modified=False)
 
 
 def send_for_signing(name: str, actor: Actor, message: str | None = None) -> dict:
@@ -140,13 +154,15 @@ def withdraw(name: str, actor: Actor, reason: str) -> dict:
 	doc = _load(name, actor)
 	if doc.status != "Sent":
 		frappe.throw(_("Only a sent contract can be withdrawn."))
+	# A token issued this round (or a delivered link) means the signer was sent a link that now stops working.
+	told = [row for row in doc.participants if cint(row.is_signer) and (row.token_hash or row.link_sent_on)]
 	for row in doc.participants:
 		row.update(dict.fromkeys(SIGNING_FIELDS + LINK_FIELDS))
 		row.status = "Pending"
 	doc.update({"status": "Draft", "content_hash": None, "sent_on": None, "expires_on": None})
 	_save(doc, actor)
 	activity.log(name, "Withdrawn", actor, {"reason": reason})
-	return {"status": doc.status, "notify": []}
+	return {"status": doc.status, "notify": notify.withdrawn(doc, told, actor.user, reason)}
 
 
 def resend(name: str, actor: Actor, participant: str) -> dict:
@@ -157,8 +173,7 @@ def resend(name: str, actor: Actor, participant: str) -> dict:
 	row = next((p for p in current_turn(doc) if p.name == participant), None)
 	if row is None:
 		frappe.throw(_("Only a signer whose turn it is can get a new link."))
-	row.replaced_token_hash = row.token_hash
-	items = issue_link(doc, row, actor, default_message(doc))
+	items = replace_link(doc, row, actor, default_message(doc))
 	_save(doc, actor)
 	activity.log(name, "Resent", actor, {"to": who(row)})
 	return {"notify": items}

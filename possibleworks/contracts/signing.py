@@ -307,6 +307,15 @@ def _save_signature(doc, row, image) -> str:
 	return f.file_url
 
 
+def completion_notice(doc, file_url: str | None) -> list[dict]:
+	"""contract_completed to everyone. Once it carries the signed copy, completed_notice_sent_on records that, so
+	the daily job sends the copy later only when this one went without it (the PDF failed, then a retry made it)."""
+	if file_url:
+		doc.completed_notice_sent_on = now_datetime()
+		frappe.db.set_value(CONTRACT, doc.name, "completed_notice_sent_on", doc.completed_notice_sent_on)
+	return notify.completed(doc, file_url)
+
+
 def _sign_participant(doc, row, method: str, actor: Actor, otp: str | None = None, image: str | None = None) -> dict:
 	"""Sign for one signer row. Locks the contract first and judges everything on the locked copy, so two last
 	signers signing at once complete it (and make its PDF) exactly once."""
@@ -342,5 +351,5 @@ def _sign_participant(doc, row, method: str, actor: Actor, otp: str | None = Non
 	activity.log(doc.name, "Signed", actor, {"method": method})
 	if doc.status == "Completed":
 		activity.log(doc.name, "Completed", actor)
-		items += notify.completed(doc, pdf.finalize(doc))  # without the copy if it failed (pdf retries it)
+		items += completion_notice(doc, pdf.finalize(doc))  # without the copy if it failed (pdf retries it)
 	return {"ok": True, "status": doc.status, "notify": items}
