@@ -410,3 +410,24 @@ def require_contract_permission(name: str, ptype: str, user: str) -> None:
 	"""Raise PermissionError unless `user` has `ptype` on the contract (reads of its versions and activity go through here)."""
 	if not frappe.get_doc(CONTRACT, name).has_permission(ptype, user=user):
 		frappe.throw(frappe._("Not permitted."), frappe.PermissionError)
+
+
+# Statuses in which the text and values may still change (sending locks them).
+EDITABLE_STATUSES = ("Draft", "Waiting for approval", "Ready")
+
+
+def contract_can(doc, user: str) -> dict[str, bool]:
+	"""What the contract page may offer `user` (show/hide only; every action checks again on its own).
+	Judged on the stored contract, so pass one loaded from the database."""
+	level = contract_access(doc, user)
+	editor = ACCESS_RANK.get(level, 0) >= ACCESS_RANK["Edit"]
+	return {
+		"edit": editor and doc.status in EDITABLE_STATUSES,
+		"share": level == "Full",
+		"send": editor and doc.status in ("Draft", "Ready"),
+		"sign": doc.status == "Sent" and any(p.user == user for p in current_turn(doc)),
+		"withdraw": editor and doc.status == "Sent",
+		"amend": editor and doc.status == "Completed",
+		"link": can_link(doc.name, user),
+		"versions": editor,
+	}

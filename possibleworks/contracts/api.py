@@ -7,7 +7,7 @@ from typing import Literal
 
 import frappe
 
-from possibleworks.contracts import activity, creation, links, people, sharing, status, tasks, values as contract_values, versions
+from possibleworks.contracts import activity, attachments, contract_view, creation, drafts, links, people, sharing, status, tasks, values as contract_values, versions
 from possibleworks.contracts.access import (
 	CONTRACT,
 	PREVIEWABLE,
@@ -267,3 +267,49 @@ def create_amendment(name: str) -> str:
 	require_enabled()
 	return links.create_amendment(name, Actor(user=frappe.session.user))
 
+
+
+@frappe.whitelist()
+def get_contract(name: str) -> dict:
+	require_enabled()
+	return contract_view.get_contract(name, frappe.session.user)
+
+
+@frappe.whitelist(methods=["POST"])
+def save_draft(name: str, body_html: str, modified: str, title: str | None = None, parties: list | str | None = None,
+		participants: list | str | None = None, private_note: str | None = None) -> dict:
+	require_enabled()
+	return drafts.save_draft(name, Actor(user=frappe.session.user), body_html, modified, title,
+		frappe.parse_json(parties), frappe.parse_json(participants), private_note)
+
+
+@frappe.whitelist(methods=["POST"])
+def attach_file() -> dict:
+	"""Called by upload_file (method=…) with form field `contract`; upload_file has read the file into frappe.local."""
+	require_enabled()
+	return attachments.attach(frappe.form_dict.contract, frappe.local.uploaded_filename,
+		frappe.local.uploaded_file, frappe.session.user)
+
+
+@frappe.whitelist()
+def list_attachments(name: str) -> list[dict]:
+	require_enabled()
+	return attachments.list_attachments(name, frappe.session.user)
+
+
+@frappe.whitelist()
+def get_file(file_url: str) -> None:
+	"""The file's bytes as a download reply, after attachments.read_file checked the caller can read its contract."""
+	require_enabled()
+	filename, content = attachments.read_file(file_url, frappe.session.user)
+	frappe.response.update({"type": "binary", "filename": filename, "filecontent": content})
+
+
+@frappe.whitelist()
+def list_staff() -> list[dict]:
+	"""Enabled staff, for picking people on a contract; any Contracts user may list them (saves check each person again)."""
+	require_enabled()
+	user = frappe.session.user
+	if not (is_contract_admin(user) or set(people.CONTRACT_ROLES) & set(frappe.get_roles(user))):
+		frappe.throw(frappe._("Not permitted."), frappe.PermissionError)
+	return [{"user": p["user"], "full_name": p["full_name"]} for p in people.list_people()]

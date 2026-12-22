@@ -1,0 +1,64 @@
+# Copyright (c) 2026, Possibleworks and contributors
+# For license information, please see license.txt
+
+"""The contract page's read: one contract as one staff user may see it. Hidden fields never leave the server."""
+
+import frappe
+from frappe.utils import get_fullname
+
+from possibleworks.contracts.access import CONTRACT, contract_access, contract_can, field_access, require_contract_permission
+from possibleworks.contracts.render import render
+from possibleworks.contracts.render_inputs import build_render_inputs
+from possibleworks.contracts.types import PARTY_KEYS, Actor
+
+DOC_KEYS = ("name", "title", "space", "template", "status", "owner", "creation", "sent_on", "expires_on",
+	"completed_on", "body_html")
+ROLE_KEYS = ("role_key", "label", "party_key", "is_signer", "sign_order", "signature_method")
+# Never the token, code or signing-device columns.
+PARTICIPANT_KEYS = ("name", "role_key", "party_key", "user", "full_name", "email", "mobile", "access", "is_signer",
+	"sign_order", "signature_method", "status", "signed_on")
+FIELD_KEYS = ("field_key", "label", "fieldtype", "options", "description", "required")
+
+
+def _rows(rows, keys) -> list[dict]:
+	return [{k: r.get(k) for k in keys} for r in rows]
+
+
+def _participants(doc) -> list[dict]:
+	# display_name is for showing only; full_name stays as stored, so sending the rows back to save_draft changes nothing.
+	return [{**row, "display_name": row["full_name"] or (row["user"] and get_fullname(row["user"])) or row["email"]}
+		for row in _rows(doc.participants, PARTICIPANT_KEYS)]
+
+
+def _links(doc) -> list[dict]:
+	return [{"linked_contract": r.linked_contract, "relation": r.relation,
+		"title": frappe.db.get_value(CONTRACT, r.linked_contract, "title")} for r in doc.links]
+
+
+def get_contract(name: str, user: str) -> dict:
+	"""{doc, my_access, my_field_access, can, me}. Needs read. Hidden fields are left out everywhere (definitions,
+	values, access map, rendered html); private_note goes to the owner only."""
+	require_contract_permission(name, "read", user)
+	doc = frappe.get_doc(CONTRACT, name)
+	access = field_access(doc, Actor(user=user))
+	visible = {k: a for k, a in access.items() if a != "hidden"}
+	values = {f.field_key: f.value for f in doc.fields if f.field_key in visible}
+	# Rendered with the caller's own access, so a hidden chip is dropped (check_definition keeps them out of the text anyway).
+	html = render(doc.body_html, **{**build_render_inputs(doc, values=values), "access": access})
+	out = {
+		**{k: doc.get(k) for k in DOC_KEYS},
+		"modified": str(doc.modified),
+		"owner_name": get_fullname(doc.owner),
+		"space_name": frappe.db.get_value("Contract Space", doc.space, "space_name"),
+		"html": html,
+		"parties": _rows(doc.parties, PARTY_KEYS),
+		"roles": _rows(doc.roles, ROLE_KEYS),
+		"participants": _participants(doc),
+		"fields": _rows([f for f in doc.fields if f.field_key in visible], FIELD_KEYS),
+		"field_values": values,
+		"links": _links(doc),
+	}
+	if doc.owner == user:
+		out["private_note"] = doc.private_note
+	return {"doc": out, "my_access": contract_access(doc, user), "my_field_access": visible, "can": contract_can(doc, user),
+		"me": user}

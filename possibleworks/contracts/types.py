@@ -28,6 +28,12 @@ class ContractFrozenError(frappe.ValidationError):
 	"""Values are locked after the first signature."""
 
 
+class StaleDraftError(frappe.TimestampMismatchError):
+	"""Someone saved the contract after the caller loaded it."""
+
+	http_status_code = 409
+
+
 class LinkError(frappe.ValidationError):
 	reason: Literal["invalid", "expired", "replaced", "withdrawn", "completed", "declined"]
 
