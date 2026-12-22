@@ -222,6 +222,7 @@ override_doctype_class = {
 	"AI Document Processor Supported DocType": "possibleworks.ap_invoice_processing.doctype.ai_document_processor_supported_doctype.ai_document_processor_supported_doctype.AIDocumentProcessorSupportedDocType",
 	"AI Document Extraction Log": "possibleworks.ap_invoice_processing.doctype.ai_document_extraction_log.ai_document_extraction_log.AIDocumentExtractionLog",
 	"AI Document Queue": "possibleworks.ap_invoice_processing.doctype.ai_document_queue.ai_document_queue.AIDocumentQueue",
+	"Notification": "possibleworks.overrides.notification.PossibleWorksNotification",
 }
 
 
