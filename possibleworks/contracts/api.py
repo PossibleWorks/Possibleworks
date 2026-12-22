@@ -22,6 +22,7 @@ from possibleworks.contracts.render import render
 from possibleworks.contracts.render_inputs import build_render_inputs
 from possibleworks.contracts.settings import get_settings, require_enabled
 from possibleworks.contracts.templates import save_template as _save_template, template_dict
+from possibleworks.contracts.txn import fresh_reads
 from possibleworks.contracts.types import Actor
 
 DATA_FIELD = "Contract Data Field"
@@ -197,6 +198,7 @@ def create_blank_contract(space: str, title: str) -> str:
 
 
 @frappe.whitelist(methods=["POST"])
+@fresh_reads
 def set_field_values(name: str, values: dict | str) -> None:
 	require_enabled()
 	frappe.get_doc(CONTRACT, name).check_permission("read")
@@ -210,6 +212,7 @@ def list_versions(name: str) -> list[dict]:
 
 
 @frappe.whitelist(methods=["POST"])
+@fresh_reads
 def restore_version(version: str) -> None:
 	require_enabled()
 	versions.restore_version(version, Actor(user=frappe.session.user))
@@ -222,18 +225,21 @@ def list_activity(name: str) -> list[dict]:
 
 
 @frappe.whitelist(methods=["POST"])
+@fresh_reads
 def share(name: str, people: list | str) -> dict:
 	require_enabled()
 	return sharing.share(name, frappe.parse_json(people), Actor(user=frappe.session.user))
 
 
 @frappe.whitelist(methods=["POST"])
+@fresh_reads
 def unshare(name: str, person: dict | str) -> dict:
 	require_enabled()
 	return sharing.unshare(name, frappe.parse_json(person), Actor(user=frappe.session.user))
 
 
 @frappe.whitelist(methods=["POST"])
+@fresh_reads
 def add_task(name: str, task_type: str, assignee: str, due_on: str | None = None, blocks_signing: int = 0,
 		remind_days_before: int | None = None) -> dict:
 	require_enabled()
@@ -241,36 +247,42 @@ def add_task(name: str, task_type: str, assignee: str, due_on: str | None = None
 
 
 @frappe.whitelist(methods=["POST"])
+@fresh_reads
 def decide_task(task: str, decision: Literal["Approve", "Reject", "Done"], comment: str | None = None) -> dict:
 	require_enabled()
 	return tasks.decide_task(task, decision, comment, actor=Actor(user=frappe.session.user))
 
 
 @frappe.whitelist(methods=["POST"])
+@fresh_reads
 def submit_for_approval(name: str) -> dict:
 	require_enabled()
 	return status.submit_for_approval(name, Actor(user=frappe.session.user))
 
 
 @frappe.whitelist(methods=["POST"])
+@fresh_reads
 def send_for_signing(name: str, message: str | None = None) -> dict:
 	require_enabled()
 	return sending.send_for_signing(name, Actor(user=frappe.session.user), message)
 
 
 @frappe.whitelist(methods=["POST"])
+@fresh_reads
 def withdraw(name: str, reason: str) -> dict:
 	require_enabled()
 	return sending.withdraw(name, Actor(user=frappe.session.user), reason)
 
 
 @frappe.whitelist(methods=["POST"])
+@fresh_reads
 def resend(name: str, participant: str) -> dict:
 	require_enabled()
 	return sending.resend(name, Actor(user=frappe.session.user), participant)
 
 
 @frappe.whitelist(methods=["POST"])
+@fresh_reads
 def sign_as_user(name: str, method: str, otp: str | None = None, signature_image: str | None = None) -> dict:
 	require_enabled()
 	_drop_secrets()
@@ -278,6 +290,7 @@ def sign_as_user(name: str, method: str, otp: str | None = None, signature_image
 
 
 @frappe.whitelist(methods=["POST"])
+@fresh_reads
 def request_sign_code(name: str) -> dict:
 	"""An SMS code for a staff signer whose method is SMS (the code goes out only in the notify item)."""
 	require_enabled()
@@ -291,18 +304,21 @@ def list_tasks(name: str) -> list[dict]:
 
 
 @frappe.whitelist(methods=["POST"])
+@fresh_reads
 def link_contract(name: str, other: str, relation: Literal["Amends", "Renews", "Related"]) -> None:
 	require_enabled()
 	links.link_contract(name, other, relation, Actor(user=frappe.session.user))
 
 
 @frappe.whitelist(methods=["POST"])
+@fresh_reads
 def unlink_contract(name: str, other: str) -> None:
 	require_enabled()
 	links.unlink_contract(name, other, Actor(user=frappe.session.user))
 
 
 @frappe.whitelist(methods=["POST"])
+@fresh_reads
 def create_amendment(name: str) -> str:
 	require_enabled()
 	return links.create_amendment(name, Actor(user=frappe.session.user))
@@ -316,6 +332,7 @@ def get_contract(name: str) -> dict:
 
 
 @frappe.whitelist(methods=["POST"])
+@fresh_reads
 def save_draft(name: str, body_html: str, modified: str, title: str | None = None, parties: list | str | None = None,
 		participants: list | str | None = None, private_note: str | None = None) -> dict:
 	require_enabled()
@@ -369,30 +386,35 @@ def _drop_secrets() -> None:
 # signer's own, passed on by pw-server.
 
 @frappe.whitelist()
+@fresh_reads
 def get_signing_context(token: str, ip: str | None = None, user_agent: str | None = None) -> dict:
 	require_enabled()
 	return signing.get_signing_context(token, ip, user_agent)
 
 
 @frappe.whitelist(methods=["POST"])
+@fresh_reads
 def save_signer_fields(token: str, values: dict | str, ip: str | None = None, user_agent: str | None = None) -> dict:
 	require_enabled()
 	return signing.save_signer_fields(token, frappe.parse_json(values), ip, user_agent)
 
 
 @frappe.whitelist(methods=["POST"])
+@fresh_reads
 def update_my_details(token: str, details: dict | str, ip: str | None = None, user_agent: str | None = None) -> dict:
 	require_enabled()
 	return signing.update_my_details(token, frappe.parse_json(details), ip, user_agent)
 
 
 @frappe.whitelist(methods=["POST"])
+@fresh_reads
 def request_sms_code(token: str) -> dict:
 	require_enabled()
 	return signing.request_sms_code(token)
 
 
 @frappe.whitelist(methods=["POST"])
+@fresh_reads
 def sign(token: str, method: str, ip: str | None = None, user_agent: str | None = None, otp: str | None = None,
 		signature_image: str | None = None) -> dict:
 	require_enabled()
@@ -401,12 +423,14 @@ def sign(token: str, method: str, ip: str | None = None, user_agent: str | None 
 
 
 @frappe.whitelist(methods=["POST"])
+@fresh_reads
 def decline(token: str, reason: str, ip: str | None = None) -> dict:
 	require_enabled()
 	return signing.decline(token, reason, ip)
 
 
 @frappe.whitelist()
+@fresh_reads
 def get_signed_file(token: str) -> dict:
 	require_enabled()
 	return signing.get_signed_file(token)

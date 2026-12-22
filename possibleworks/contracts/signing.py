@@ -37,11 +37,11 @@ PARTY_DETAIL_KEYS = ("legal_name", "address", "registration_no")  # on their par
 
 # Links
 
-# Isolation assumption: REPEATABLE READ. get_doc(for_update=True) locks the contract row and reads it fresh, but its child
-# rows are plain reads from this transaction's snapshot, which may predate the lock (resolve_link reads first), and save
-# writes every child back. Without innodb_snapshot_isolation (off by default before MariaDB 11.6.2) that would overwrite
-# a signature or code count committed meanwhile. A locking read always sees the latest commit, so _locked re-reads the
-# children that way before anything is decided.
+# API writes run READ COMMITTED (txn.fresh_reads), so after the row lock every read is fresh. _locked stays for callers
+# outside that (background jobs, tests, direct service calls), which run REPEATABLE READ: there get_doc(for_update=True)
+# reads the contract row fresh but its child rows from the transaction's older snapshot, and save writes every child
+# back (without innodb_snapshot_isolation, off before MariaDB 11.6.2, that overwrites a concurrent signature or code
+# count). A locking read always sees the latest commit, so _locked re-reads the children that way.
 def _locked(name: str):
 	"""The contract locked for a signing flow, with its participant and value rows re-read under the lock."""
 	doc = frappe.get_doc(CONTRACT, name, for_update=True)
@@ -192,7 +192,7 @@ def _send_code(doc, row) -> dict:
 		where name = %(name)s and not ({in_window} and otp_send_count >= %(max)s)""",
 		{"hash": hashed, "expires": now + CODE_VALID, "cutoff": now - CODE_VALID, "now": now, "name": row.name,
 			"max": MAX_CODE_SENDS})
-	if frappe.db.get_value(PARTICIPANT, row.name, "otp_hash", for_update=True) != hashed:
+	if not frappe.db.sql("select row_count()")[0][0]:  # the UPDATE above changed no row: the window is full
 		frappe.throw(_("Too many codes requested. Try again in a few minutes."))
 	# Template sign_code: pw-server sends the DLT text with data.code (Task 21).
 	return {"ok": True, "notify": [notify.sms(row.mobile, "sign_code", code=code)]}
