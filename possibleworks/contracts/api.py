@@ -67,6 +67,8 @@ def get_contracts_config() -> dict:
 		"enabled": enabled,
 		"is_admin": enabled and is_contract_admin(user),
 		"can_create": enabled and can_create_contracts(user),
+		# Without a role a user only opens contracts shared with them (e.g. an approver), not templates.
+		"has_role": enabled and bool(set(frappe.get_roles(user)) & set(people.CONTRACT_ROLES)),
 	}
 
 
