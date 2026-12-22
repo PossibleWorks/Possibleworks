@@ -7,7 +7,7 @@ from typing import Literal
 
 import frappe
 
-from possibleworks.contracts import activity, creation, people, sharing, status, tasks, values as contract_values, versions
+from possibleworks.contracts import activity, creation, links, people, sharing, status, tasks, values as contract_values, versions
 from possibleworks.contracts.access import (
 	CONTRACT,
 	PREVIEWABLE,
@@ -248,3 +248,39 @@ def submit_for_approval(name: str) -> dict:
 def list_tasks(name: str) -> list[dict]:
 	require_enabled()
 	return tasks.list_tasks(name, frappe.session.user)
+
+
+@frappe.whitelist(methods=["POST"])
+def link_contract(name: str, other: str, relation: Literal["Amends", "Renews", "Related"]) -> None:
+	require_enabled()
+	links.link_contract(name, other, relation, Actor(user=frappe.session.user))
+
+
+@frappe.whitelist(methods=["POST"])
+def unlink_contract(name: str, other: str) -> None:
+	require_enabled()
+	links.unlink_contract(name, other, Actor(user=frappe.session.user))
+
+
+@frappe.whitelist(methods=["POST"])
+def create_amendment(name: str) -> str:
+	require_enabled()
+	return links.create_amendment(name, Actor(user=frappe.session.user))
+
+
+@frappe.whitelist(methods=["POST"])
+def link_contract(name: str, other: str, relation: Literal["Amends", "Renews", "Related"]) -> None:
+	require_enabled()
+	links.link_contract(name, other, relation, Actor(user=frappe.session.user))
+
+
+@frappe.whitelist(methods=["POST"])
+def unlink_contract(name: str, other: str) -> None:
+	require_enabled()
+	links.unlink_contract(name, other, Actor(user=frappe.session.user))
+
+
+@frappe.whitelist(methods=["POST"])
+def create_amendment(name: str) -> str:
+	require_enabled()
+	return links.create_amendment(name, Actor(user=frappe.session.user))

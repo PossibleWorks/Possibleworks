@@ -63,3 +63,20 @@ def create_from_template(template: str, space: str, title: str, participants: li
 
 def create_blank(space: str, title: str) -> str:
 	return _create({"title": title, "space": space}, [])
+
+
+# A contract's own rows hold more than a template's: party details and filled values.
+PARTY_KEYS = ("party_key", "label", "party_type", "legal_name", "address", "registration_no", "referred_as")
+COPY_EXTRA = {"parties": PARTY_KEYS, "fields": ("value",)}
+
+
+def create_from_contract(src, title: str, body_html: str) -> str:
+	"""A new Draft in the same space, owned by the caller, with the source's definition and values. Participants go
+	through participant_row, so status, signatures, tokens and codes are never copied."""
+	rows = {t: [{k: r.get(k) for k in dict.fromkeys(keys + COPY_EXTRA.get(t, ()))} for r in src.get(t)]
+		for t, keys in CHILD_FIELDS.items()}
+	people = [{k: p.get(k) for k in (*PERSON_KEYS, "access", "role_key")} for p in src.participants]
+	return _create({
+		"title": title, "space": src.space, "template": src.template, "body_html": sanitize(body_html),
+		"reminder_every_days": src.reminder_every_days, **rows,
+	}, people)

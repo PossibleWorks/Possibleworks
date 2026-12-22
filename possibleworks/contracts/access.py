@@ -314,6 +314,19 @@ def _manages_contracts(space: str | None, user: str) -> bool:
 	return bool(level) and SPACE_RANK[level] >= SPACE_RANK["Manage contracts"]
 
 
+def can_link(name: str, user: str) -> bool:
+	"""Spec 4.3: linking needs Link on the contract's space, or being its owner or a Full participant (admins always)."""
+	if is_contract_admin(user):
+		return True
+	row = frappe.db.get_value(CONTRACT, name, ["owner", "space"], as_dict=True)
+	if not row:
+		return False
+	if row.owner == user or frappe.db.exists(PARTICIPANT, {"parent": name, "parenttype": CONTRACT, "user": user, "access": "Full"}):
+		return True
+	level = space_access(row.space, user) if row.space else None
+	return bool(level) and SPACE_RANK[level] >= SPACE_RANK["Link"]
+
+
 def contract_has_permission(doc, ptype=None, user=None) -> bool:
 	"""Create needs Manage contracts on the space; read View; write Edit; the rest Full. A move needs Manage contracts on both spaces."""
 	user = user or frappe.session.user

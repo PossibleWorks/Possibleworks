@@ -10,11 +10,11 @@ from frappe.utils import cint
 
 from possibleworks.contracts import activity, notify, tasks
 from possibleworks.contracts.access import CONTRACT, TASK, require_contract_permission, row_signature
+from possibleworks.contracts.creation import PARTY_KEYS
 from possibleworks.contracts.types import Actor
 
 FINAL = ("Sent", "Completed", "Declined", "Expired")
 # What a signer agrees to: the text, the values, the parties and who signs in which order.
-PARTY_KEYS = ("party_key", "label", "party_type", "legal_name", "address", "registration_no", "referred_as")
 SIGNER_KEYS = ("user", "email", "full_name", "role_key", "party_key", "sign_order", "signature_method")
 VALUE_KEYS = ("field_key", "value")
 

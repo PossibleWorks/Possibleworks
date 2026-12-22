@@ -20,7 +20,7 @@
    "fieldname": "relation",
    "fieldtype": "Select",
    "label": "Relation",
-   "options": "Amends\nAmended by\nRenews\nRelated",
+   "options": "Amends\nAmended by\nRenews\nRenewed by\nRelated",
    "default": "Related",
    "reqd": 1,
    "in_list_view": 1

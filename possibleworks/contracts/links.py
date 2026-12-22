@@ -1,0 +1,72 @@
+# Copyright (c) 2026, Possibleworks and contributors
+# For license information, please see license.txt
+
+"""Linked contracts and amendments. Links are not content: they never touch status, versions or approvals."""
+
+import frappe
+from frappe import _
+from frappe.utils import formatdate
+
+from possibleworks.contracts import activity, creation
+from possibleworks.contracts.access import CONTRACT, can_link, require_contract_permission
+from possibleworks.contracts.types import Actor
+
+OPPOSITE = {"Amends": "Amended by", "Amended by": "Amends", "Renews": "Renewed by", "Renewed by": "Renews", "Related": "Related"}
+# What a caller may ask for; the other side is written for them.
+REQUESTABLE = ("Amends", "Renews", "Related")
+
+
+def _require_link_access(names, user: str) -> None:
+	if not all(can_link(n, user) for n in names):
+		frappe.throw(_("You need Link access on both contracts."), frappe.PermissionError)
+
+
+def _lock(*names) -> dict:
+	"""Both contracts locked in name order, so two opposite requests cannot deadlock."""
+	return {n: frappe.get_doc(CONTRACT, n, for_update=True) for n in sorted(names)}
+
+
+def _save(doc, actor: Actor) -> None:
+	doc.flags.contract_actor = actor
+	doc.save(ignore_permissions=True)  # callers checked access; the save runs the contract's own validation
+
+
+def _add_pair(name: str, other: str, relation: str, actor: Actor) -> None:
+	"""Write both sides in the caller's transaction. Callers checked access."""
+	if name == other:
+		frappe.throw(_("A contract cannot be linked to itself."))
+	docs = _lock(name, other)
+	if any(r.linked_contract == other for r in docs[name].links):
+		frappe.throw(_("These contracts are already linked."))
+	for mine, theirs, rel in ((name, other, relation), (other, name, OPPOSITE[relation])):
+		docs[mine].append("links", {"linked_contract": theirs, "relation": rel})
+		_save(docs[mine], actor)
+		activity.log(mine, "Linked", actor, {"other": theirs, "relation": rel})
+
+
+def link_contract(name: str, other: str, relation: str, actor: Actor) -> None:
+	if relation not in REQUESTABLE:
+		frappe.throw(_("Relation must be one of {0}.").format(", ".join(REQUESTABLE)))
+	_require_link_access((name, other), actor.user)
+	_add_pair(name, other, relation, actor)
+
+
+def unlink_contract(name: str, other: str, actor: Actor) -> None:
+	_require_link_access((name, other), actor.user)
+	docs = _lock(name, other)
+	for mine, theirs in ((name, other), (other, name)):
+		docs[mine].links = [r for r in docs[mine].links if r.linked_contract != theirs]
+		_save(docs[mine], actor)
+
+
+def create_amendment(name: str, actor: Actor) -> str:
+	"""A Draft copy of a Completed contract with a plain-text reference to it. Needs Edit on the original; creating
+	in its space needs Manage contracts (checked by the insert)."""
+	require_contract_permission(name, "write", actor.user)
+	src = frappe.get_doc(CONTRACT, name, for_update=True)
+	if src.status != "Completed":
+		frappe.throw(_("Only a completed contract can be amended."))
+	note = f"<p>This amends contract {src.name} signed on {formatdate(src.completed_on)}.</p>"
+	new = creation.create_from_contract(src, f"{src.title} — Amendment", note + (src.body_html or ""))
+	_add_pair(new, name, "Amends", actor)
+	return new
