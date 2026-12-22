@@ -36,11 +36,11 @@ class StaleDraftError(frappe.TimestampMismatchError):
 
 # What a signer (outside or staff) is told for each LinkError reason. The one place these sentences live.
 LINK_REASON_TEXT = {
-	"invalid": "This signing link isn't valid.",
+	"invalid": "This link is not valid.",
 	"replaced": "This link was replaced. Check your latest email.",
 	"withdrawn": "This contract was withdrawn for changes.",
-	"expired": "This signing link has expired.",
-	"completed": "This contract has been signed by everyone.",
+	"expired": "This link has expired.",
+	"completed": "This contract is already signed by everyone.",
 	"declined": "This contract was declined.",
 }
 
