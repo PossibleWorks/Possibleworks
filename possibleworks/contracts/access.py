@@ -397,6 +397,15 @@ def contract_query_conditions(user=None, min_access: Access = "View") -> str:
 
 
 
+def reaches_as_staff(rows, user: str) -> set[str]:
+	"""Names of contract rows (name, owner, space) the user reaches as admin, owner or through a space. Staff access
+	reads every field (_staff_field_access), so only the other rows can hide a field from this user."""
+	if is_contract_admin(user):
+		return {r.name for r in rows}
+	spaces = set(visible_spaces(user))
+	return {r.name for r in rows if r.owner == user or r.space in spaces}
+
+
 # Versions hold the body and every field value, so reading one needs Edit; activity holds no values, so View.
 def _history_has_permission(doc, ptype, user, needed: str) -> bool:
 	user = user or frappe.session.user
@@ -450,13 +459,20 @@ EDITABLE_STATUSES = ("Draft", "Waiting for approval", "Ready")
 SENDABLE_STATUSES = ("Draft", "Ready")
 
 
-def contract_can(doc, user: str) -> dict[str, bool]:
-	"""What the contract page may offer `user` (show/hide only; every action checks again on its own).
-	Judged on the stored contract, so pass one loaded from the database."""
-	level = contract_access(doc, user)
+def contract_can(doc, user: str, stored=None) -> dict[str, bool]:
+	"""What the contract page and the contract list may offer `user` (show/hide only; every action checks again on its
+	own). Judged on the stored contract, so pass one loaded from the database (the list passes its rows as `stored`)."""
+	level = contract_access(doc, user, stored)
 	editor = ACCESS_RANK.get(level, 0) >= ACCESS_RANK["Edit"]
+	manages = _manages_contracts(doc.space, user)
 	return {
 		"edit": editor and doc.status in EDITABLE_STATUSES,
+		"rename": editor and doc.status in EDITABLE_STATUSES,
+		# A copy is a new contract in the same space; a Sign-a-PDF contract's text is its PDF, which is not copied.
+		"duplicate": manages and not doc.source_pdf,
+		# The target space is checked on the move (Manage contracts on both, contract_has_permission).
+		"move": manages,
+		"delete": level == "Full" and doc.status == "Draft",
 		"share": level == "Full",
 		"send": editor and doc.status in SENDABLE_STATUSES,
 		"sign": doc.status == "Sent" and any(p.user == user for p in current_turn(doc)),

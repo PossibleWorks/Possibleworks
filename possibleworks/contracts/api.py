@@ -8,7 +8,7 @@ from typing import Literal
 
 import frappe
 
-from possibleworks.contracts import activity, attachments, contract_view, creation, drafts, jobs, links, pdf, people, sending, sharing, signing, status, tasks, values as contract_values, versions
+from possibleworks.contracts import activity, attachments, contract_view, creation, drafts, jobs, links, listing, manage, pdf, people, sending, sharing, signing, status, tasks, values as contract_values, versions
 from possibleworks.contracts.access import (
 	CONTRACT,
 	PREVIEWABLE,
@@ -367,6 +367,54 @@ def create_amendment(name: str) -> str:
 	require_enabled()
 	return links.create_amendment(name, Actor(user=frappe.session.user))
 
+
+
+@frappe.whitelist()
+@broker_notify
+def list_contracts(space: str | None = None, filters: list | str | None = None, search: str | None = None,
+		columns: list | str | None = None, page: int = 0, page_size: int = 50) -> dict:
+	require_enabled()
+	return listing.list_contracts(frappe.session.user, space, frappe.parse_json(filters) or [], search,
+		frappe.parse_json(columns) or [], page, page_size)
+
+
+@frappe.whitelist()
+@broker_notify
+def home_summary() -> dict:
+	require_enabled()
+	return listing.home_summary(frappe.session.user)
+
+
+@frappe.whitelist(methods=["POST"])
+@fresh_reads
+@broker_notify
+def rename_contract(name: str, title: str) -> None:
+	require_enabled()
+	manage.rename(name, title, Actor(user=frappe.session.user))
+
+
+@frappe.whitelist(methods=["POST"])
+@fresh_reads
+@broker_notify
+def duplicate_contract(name: str) -> str:
+	require_enabled()
+	return manage.duplicate(name, Actor(user=frappe.session.user))
+
+
+@frappe.whitelist(methods=["POST"])
+@fresh_reads
+@broker_notify
+def move_contract(name: str, space: str) -> None:
+	require_enabled()
+	manage.move(name, space, Actor(user=frappe.session.user))
+
+
+@frappe.whitelist(methods=["POST"])
+@fresh_reads
+@broker_notify
+def delete_contract(name: str) -> None:
+	require_enabled()
+	manage.delete(name, Actor(user=frappe.session.user))
 
 
 @frappe.whitelist()

@@ -11,6 +11,7 @@ from possibleworks.contracts import activity, creation
 from possibleworks.contracts.access import CONTRACT, can_link, require_contract_permission
 from possibleworks.contracts.types import Actor
 
+LINK = "Possibleworks Contract Link"
 OPPOSITE = {"Amends": "Amended by", "Amended by": "Amends", "Renews": "Renewed by", "Renewed by": "Renews", "Related": "Related"}
 # What a caller may ask for; the other side is written for them.
 SUFFIX = " — Amendment"
@@ -63,6 +64,15 @@ def unlink_contract(name: str, other: str, actor: Actor) -> None:
 		docs[mine].links = [r for r in docs[mine].links if r.linked_contract != theirs]
 		_save(docs[mine], actor)
 		activity.log(mine, "Unlinked", actor, {"other": theirs, "relation": relation})
+
+
+def drop_links_to(name: str, actor: Actor) -> None:
+	"""A draft about to be deleted: the other contracts' rows pointing at it go too (links are not content, so this
+	never touches their status or versions). The caller checked it may delete `name`."""
+	for row in frappe.get_all(LINK, filters={"parenttype": CONTRACT, "linked_contract": name, "parent": ["!=", name]},
+			fields=["parent", "relation"]):
+		frappe.db.delete(LINK, {"parenttype": CONTRACT, "parent": row.parent, "linked_contract": name})
+		activity.log(row.parent, "Unlinked", actor, {"other": name, "relation": row.relation})
 
 
 def create_amendment(name: str, actor: Actor) -> str:

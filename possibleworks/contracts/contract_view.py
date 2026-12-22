@@ -6,6 +6,7 @@
 import frappe
 from frappe.utils import get_fullname
 
+from possibleworks.contracts import activity
 from possibleworks.contracts.access import CONTRACT, contract_access, contract_can, field_access, require_contract_permission
 from possibleworks.contracts.render import fmt_value
 from possibleworks.contracts.render_inputs import render_visible
@@ -46,6 +47,9 @@ def get_contract(name: str, user: str) -> dict:
 	values, access map, rendered html); private_note goes to the owner only."""
 	require_contract_permission(name, "read", user)
 	doc = frappe.get_doc(CONTRACT, name)
+	# The home's "recent" list reads these (once a day per user). A GET only commits when asked.
+	activity.log(name, "Viewed", Actor(user=user))
+	frappe.local.flags.commit = True
 	access = field_access(doc, Actor(user=user))
 	visible = {k: a for k, a in access.items() if a != "hidden"}
 	# Rendered with the caller's own access, so a hidden chip is dropped (check_definition keeps them out of the text anyway).
