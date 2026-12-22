@@ -15,6 +15,7 @@ def on_contract_update(doc, method=None) -> None:
 	actor = doc.flags.contract_actor or Actor(user=frappe.session.user)
 	if doc.flags.in_insert:
 		activity.log(doc.name, "Created", actor)
-	elif (before := doc.get_doc_before_save()) and (before.body_html or "") != (doc.body_html or ""):
+	elif ((before := doc.get_doc_before_save()) and (before.body_html or "") != (doc.body_html or "")
+			and not activity.edited_recently(doc.name, actor, versions.AUTOSAVE_GAP)):  # autosaves: one entry per stretch
 		activity.log(doc.name, "Edited", actor)
 	versions.maybe_snapshot(doc, actor.user or actor.participant)

@@ -446,7 +446,8 @@ def contract_can(doc, user: str) -> dict[str, bool]:
 		"link": can_link(doc.name, user),
 		"versions": editor,
 		"restore": editor and doc.status == "Draft",
-		"submit_for_approval": editor and doc.status == "Draft",
+		"submit_for_approval": editor and doc.status == "Draft" and bool(frappe.db.exists(TASK, {
+			"possibleworks_contract": doc.name, "task_type": "Approval", "status": ["in", ("Open", "Rejected")]})),
 		"add_task": editor,
 		"attach": editor,
 	}

@@ -3,10 +3,11 @@
 
 """Contract body rendering: fills values, conditions, tables, parties and signatures into stored HTML.
 
-Pure: no DB reads, callers pass all data. Cleaning lives in sanitize.py (re-exported here).
+Pure apart from the system date and number formats: callers pass all data. Cleaning lives in sanitize.py (re-exported here).
 """
 
 import json
+from decimal import Decimal, InvalidOperation
 from html import escape
 
 import frappe
@@ -33,7 +34,25 @@ def extract_condition_keys(html: str | None) -> set[str]:
 	return {t["data-if"] for t in _soup(html).find_all(attrs={"data-if": True}) if t["data-if"]}
 
 
-def _fmt(value, fieldtype: str | None) -> str:
+def _number_format() -> str:
+	# The system's format, not the viewer's language: everyone sees the same letter.
+	return frappe.get_system_settings("number_format") or "#,###.##"
+
+
+def _fmt_number(value: str) -> str:
+	"""Grouped per the system number format; decimals only as many as the value has, no currency symbol."""
+	try:
+		number = Decimal(value)
+	except InvalidOperation:
+		return value
+	if not number.is_finite():
+		return value
+	places = max(0, -number.normalize().as_tuple().exponent)
+	return frappe.utils.fmt_money(number, precision=places, format=_number_format())
+
+
+def fmt_value(value, fieldtype: str | None) -> str:
+	"""A value as the letter shows it (empty -> "")."""
 	if value in (None, ""):
 		return ""
 	value = str(value)
@@ -42,6 +61,8 @@ def _fmt(value, fieldtype: str | None) -> str:
 			return frappe.utils.formatdate(value)
 		except Exception:
 			return value
+	if fieldtype == "Number":
+		return _fmt_number(value)
 	return value
 
 
@@ -67,7 +88,7 @@ def _table_html(rows_json: str | None, options: str | None) -> str:
 	cols = [c for c in cols if isinstance(c, dict) and c.get("key")]
 	head = "".join(f"<th>{escape(str(c.get('label') or c['key']))}</th>" for c in cols)
 	body = "".join(
-		"<tr>" + "".join(f"<td>{escape(_fmt(row.get(c['key']), c.get('type')))}</td>" for c in cols) + "</tr>"
+		"<tr>" + "".join(f"<td>{escape(fmt_value(row.get(c['key']), c.get('type')))}</td>" for c in cols) + "</tr>"
 		for row in rows
 		if isinstance(row, dict)
 	)
@@ -99,7 +120,7 @@ def _signatures_html(signers: list[dict]) -> str:
 	cells = []
 	for s in signers:
 		sig = f'<img src="{escape(s["signature_url"])}">' if is_file_url(s.get("signature_url")) else ""
-		signed = f"<br>{escape(_fmt(s.get('signed_on'), 'Date'))}" if s.get("signed_on") else ""
+		signed = f"<br>{escape(fmt_value(s.get('signed_on'), 'Date'))}" if s.get("signed_on") else ""
 		cells.append(
 			f"<td>{sig}<p><strong>{escape(str(s.get('label') or ''))}</strong></p>"
 			f"<p>{escape(str(s.get('full_name') or ''))}</p><p>{escape(str(s.get('title') or ''))}</p>"
@@ -144,7 +165,7 @@ def render(
 			tag.decompose()
 			continue
 		fdef = fields.get(key) or {}
-		tag.string = _fmt(vals.get(key), fdef.get("fieldtype")) or f"[{fdef.get('label') or key}]"
+		tag.string = fmt_value(vals.get(key), fdef.get("fieldtype")) or f"[{fdef.get('label') or key}]"
 
 	for tag in soup.find_all(attrs={"data-table-field": True}):
 		key = tag["data-table-field"]

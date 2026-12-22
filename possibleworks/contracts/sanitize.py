@@ -16,6 +16,12 @@ TAGS = [
 	"table", "thead", "tbody", "tr", "th", "td", "br", "hr", "span", "div",
 ]  # fmt: skip
 PLAIN_ATTRS = {"data-field", "data-if", "data-op", "data-value", "data-block", "data-table-field", "style", "colspan", "rowspan"}
+# Layout choices, each kept only on its own element and only with these values (the shared CSS reads them).
+LAYOUT_VALUES = {
+	"data-size": {"small", "medium", "large"},
+	"data-width": {"25", "50", "75", "100"},
+	"data-align": {"left", "center", "right"},
+}
 # Tags whose text content must vanish too (bleach strip=True would keep it as text)
 DROP_WITH_CONTENT = ["script", "style", "xml", "head", "iframe", "object", "template"]
 
@@ -33,8 +39,14 @@ def is_file_url(url: str | None) -> bool:
 	return bool(url) and _FILE_URL.fullmatch(url) is not None
 
 
+def _layout_attrs(tag) -> set[str]:
+	if tag.name == "img":
+		return {"data-width", "data-align"}
+	return {"data-size", "data-align"} if tag.name == "div" and tag.get("data-block") == "logo" else set()
+
+
 def _allow_attr(tag: str, name: str, value: str) -> bool:
-	if name in PLAIN_ATTRS:
+	if name in PLAIN_ATTRS or name in LAYOUT_VALUES:  # layout values were checked in _prune
 		return True
 	if name == "href":
 		return tag == "a" and _HREF.match(value.strip()) is not None
@@ -48,6 +60,10 @@ def _prune(soup: BeautifulSoup) -> None:
 	for t in soup.find_all("img"):
 		if not is_file_url(t.get("src")):
 			t.decompose()
+	for name, allowed in LAYOUT_VALUES.items():
+		for t in soup.find_all(attrs={name: True}):
+			if name not in _layout_attrs(t) or t[name] not in allowed:
+				del t[name]
 	for t in soup.find_all(style=True):
 		m = _TEXT_ALIGN.search(t["style"])
 		if m:

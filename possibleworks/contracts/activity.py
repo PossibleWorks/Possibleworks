@@ -42,6 +42,15 @@ def _viewed_today(contract: str, who: dict, now) -> bool:
 	}))
 
 
+def edited_recently(contract: str, actor: Actor, window) -> bool:
+	"""The contract's latest entry is this actor's own "Edited" from within `window` (so another one adds nothing)."""
+	last = frappe.db.get_value(ACTIVITY, {"possibleworks_contract": contract}, ["action", "user", "participant", "occurred_on"],
+		order_by="occurred_on desc, creation desc", as_dict=True)
+	if not last or last.action != "Edited" or now_datetime() - last.occurred_on > window:
+		return False
+	return last.participant == actor.participant if actor.participant else (not last.participant and last.user == actor.user)
+
+
 def log(contract: str, action: str, actor: Actor, details: dict | None = None) -> None:
 	"""Append one entry. Activity is readable at View, so details must never carry field values (or secrets: see SECRET_WORDS)."""
 	if action not in actions():

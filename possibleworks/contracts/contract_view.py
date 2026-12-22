@@ -7,7 +7,7 @@ import frappe
 from frappe.utils import get_fullname
 
 from possibleworks.contracts.access import CONTRACT, contract_access, contract_can, field_access, require_contract_permission
-from possibleworks.contracts.render import render
+from possibleworks.contracts.render import fmt_value, render
 from possibleworks.contracts.render_inputs import build_render_inputs
 from possibleworks.contracts.types import PARTY_KEYS, Actor
 
@@ -60,6 +60,9 @@ def get_contract(name: str, user: str) -> dict:
 		"participants": _participants(doc),
 		"fields": _rows([f for f in doc.fields if f.field_key in visible], FIELD_KEYS),
 		"field_values": values,
+		# Numbers as the letter prints them, for read-only display; field_values stays the stored text.
+		"field_display": {f.field_key: fmt_value(values[f.field_key], f.fieldtype) for f in doc.fields
+			if f.fieldtype == "Number" and values.get(f.field_key) not in (None, "")},
 		"links": _links(doc, user),
 	}
 	if doc.owner == user:
