@@ -7,16 +7,17 @@ logged or returned to a browser: rows keep their SHA-256 and codes leave only in
 
 import base64
 import binascii
+import re
 from datetime import timedelta
 
 import frappe
 from frappe import _
-from frappe.utils import add_days, cint, get_datetime, get_fullname, now_datetime, validate_email_address
+from frappe.utils import add_days, cint, get_datetime, now_datetime, validate_email_address
 
 from possibleworks.contracts import activity, attachments, notify, pdf
-from possibleworks.contracts.access import CONTRACT, EDITABLE_STATUSES, PARTICIPANT, field_access, field_access_for, is_frozen
+from possibleworks.contracts.access import CONTRACT, EDITABLE_STATUSES, PARTICIPANT, field_access, is_frozen, unfilled_required
 from possibleworks.contracts.render_inputs import render_visible
-from possibleworks.contracts.sending import content_hash, default_message, issue_link
+from possibleworks.contracts.sending import content_hash, default_message, issue_link, who
 from possibleworks.contracts.settings import get_settings
 from possibleworks.contracts.turns import current_turn
 from possibleworks.contracts.types import Actor, LinkError
@@ -35,6 +36,25 @@ PARTY_DETAIL_KEYS = ("legal_name", "address", "registration_no")  # on their par
 
 
 # Links
+
+# Isolation assumption: REPEATABLE READ. get_doc(for_update=True) locks the contract row and reads it fresh, but its child
+# rows are plain reads from this transaction's snapshot, which may predate the lock (resolve_link reads first), and save
+# writes every child back. Without innodb_snapshot_isolation (off by default before MariaDB 11.6.2) that would overwrite
+# a signature or code count committed meanwhile. A locking read always sees the latest commit, so _locked re-reads the
+# children that way before anything is decided.
+def _locked(name: str):
+	"""The contract locked for a signing flow, with its participant and value rows re-read under the lock."""
+	doc = frappe.get_doc(CONTRACT, name, for_update=True)
+	for table in ("participants", "fields"):
+		rows = doc.get(table)
+		if not rows:
+			continue
+		fresh = {r.name: r for r in frappe.db.get_values(rows[0].doctype, {"parent": name, "parenttype": CONTRACT,
+			"parentfield": table}, "*", as_dict=True, for_update=True)}
+		for row in rows:
+			row.update(fresh.get(row.name, {}))
+	return doc
+
 
 def _closed(doc, row) -> str | None:
 	"""Why this row's link no longer works, or None. A signed row stays readable until its token_expires_on."""
@@ -55,7 +75,7 @@ def resolve_link(token: str, for_update: bool = False) -> tuple:
 	if not found:
 		replaced = hashed and frappe.db.exists(PARTICIPANT, {"replaced_token_hash": hashed, "parenttype": CONTRACT})
 		raise LinkError("replaced" if replaced else "invalid")
-	doc = frappe.get_doc(CONTRACT, found[1], for_update=for_update)
+	doc = _locked(found[1]) if for_update else frappe.get_doc(CONTRACT, found[1])
 	row = next(p for p in doc.participants if p.name == found[0])
 	if reason := _closed(doc, row):
 		raise LinkError(reason)
@@ -70,10 +90,6 @@ def _require_unsigned(row) -> None:
 def _save(doc, actor: Actor) -> None:
 	doc.flags.contract_actor = actor
 	doc.save(ignore_permissions=True)  # a server flow: the link (or the staff signer row) was checked by the caller
-
-
-def _display_name(row) -> str | None:
-	return row.full_name or (row.user and get_fullname(row.user)) or row.email
 
 
 def mask_mobile(mobile: str | None) -> str | None:
@@ -117,7 +133,7 @@ def get_signing_context(token: str, ip: str | None = None, user_agent: str | Non
 	fields = [{"key": f.field_key, "label": f.label, "fieldtype": f.fieldtype, "options": f.options,
 		"required": cint(f.required), "access": access[f.field_key], "value": values[f.field_key]}
 		for f in doc.fields if f.field_key in values]
-	my = {"full_name": _display_name(row), "email": row.email or (row.user and frappe.db.get_value("User", row.user, "email")),
+	my = {"full_name": who(row), "email": row.email or (row.user and frappe.db.get_value("User", row.user, "email")),
 		"mobile_masked": mask_mobile(row.mobile), "signature_method": row.signature_method or "Click",
 		"can_edit_details": not read_only and not _details_block(doc, row)}
 	return {"ok": True, "read_only": read_only, "contract": {"title": doc.title, "html": html, "fields": fields, "my": my}}
@@ -131,7 +147,7 @@ def save_signer_fields(token: str, values: dict, ip: str | None = None, user_age
 	return {"ok": True}
 
 
-def update_my_details(token: str, details: dict) -> dict:
+def update_my_details(token: str, details: dict, ip: str | None = None, user_agent: str | None = None) -> dict:
 	"""An outsider's name and email, and their party's details (when no staff signs for that party).
 	Refused when the tenant blocks it, and once anyone has signed (the parties are part of the signed text)."""
 	doc, row = resolve_link(token, for_update=True)
@@ -145,41 +161,46 @@ def update_my_details(token: str, details: dict) -> dict:
 	clean = {k: str(v or "").strip() for k, v in details.items()}
 	if "full_name" in clean and not clean["full_name"]:
 		frappe.throw(_("Enter your name."))
-	if "email" in clean:
-		validate_email_address(clean["email"], throw=True)
+	if "email" in clean and (re.search(r"[\s,;]", clean["email"]) or not validate_email_address(clean["email"])):
+		frappe.throw(_("Enter one valid email address."))
 	row.update({k: clean[k] for k in DETAIL_KEYS if k in clean})
 	if party_values := {k: clean[k] for k in PARTY_DETAIL_KEYS if k in clean}:
 		party = next((p for p in doc.parties if p.party_key and p.party_key == row.party_key), None)
 		if not party or any(p.user and p.party_key == party.party_key for p in doc.participants):
 			frappe.throw(_("You cannot change this party's details."), frappe.PermissionError)
 		party.update(party_values)
-	actor = Actor(participant=row.name)
+	actor = Actor(participant=row.name, ip=ip, user_agent=user_agent)
 	_save(doc, actor)
 	activity.log(doc.name, "Edited", actor, {"details": sorted(clean)})
 	return {"ok": True}
 
 
-def _send_code(row) -> dict:
-	"""A new 6-digit code by SMS, at most MAX_CODE_SENDS per CODE_VALID window. The row keeps only its hash.
-	Call with the contract locked, so two requests can't both pass the count."""
+def _send_code(doc, row) -> dict:
+	"""A new 6-digit code by SMS for the signer whose turn it is, at most MAX_CODE_SENDS per CODE_VALID window.
+	The row keeps only its hash. Call with the contract locked (_locked)."""
 	_require_unsigned(row)
+	if row.name not in {p.name for p in current_turn(doc)}:
+		frappe.throw(_("It is not your turn to sign yet"))
 	if row.signature_method != "SMS" or not row.mobile:
 		frappe.throw(_("This contract isn't signed with an SMS code."))
 	now = now_datetime()
-	in_window = bool(row.otp_window_start) and now - get_datetime(row.otp_window_start) < CODE_VALID
-	if in_window and cint(row.otp_send_count) >= MAX_CODE_SENDS:
-		frappe.throw(_("Too many codes requested. Try again in a few minutes."))
 	code, hashed = new_code()
-	frappe.db.set_value(PARTICIPANT, row.name, {"otp_hash": hashed, "otp_expires_on": now + CODE_VALID, "otp_attempts": 0,
-		"otp_window_start": row.otp_window_start if in_window else now,
-		"otp_send_count": cint(row.otp_send_count) + 1 if in_window else 1}, update_modified=False)
+	# One conditional statement checks and moves the window and count together, so a stale count can never pass.
+	in_window = "ifnull(otp_window_start, '1970-01-01') > %(cutoff)s"
+	frappe.db.sql(f"""update `tab{PARTICIPANT}` set otp_hash = %(hash)s, otp_expires_on = %(expires)s, otp_attempts = 0,
+		otp_send_count = if({in_window}, otp_send_count + 1, 1), otp_window_start = if({in_window}, otp_window_start, %(now)s)
+		where name = %(name)s and not ({in_window} and otp_send_count >= %(max)s)""",
+		{"hash": hashed, "expires": now + CODE_VALID, "cutoff": now - CODE_VALID, "now": now, "name": row.name,
+			"max": MAX_CODE_SENDS})
+	if frappe.db.get_value(PARTICIPANT, row.name, "otp_hash", for_update=True) != hashed:
+		frappe.throw(_("Too many codes requested. Try again in a few minutes."))
 	# Template sign_code: pw-server sends the DLT text with data.code (Task 21).
 	return {"ok": True, "notify": [notify.sms(row.mobile, "sign_code", code=code)]}
 
 
 def request_sms_code(token: str) -> dict:
-	_doc, row = resolve_link(token, for_update=True)
-	return _send_code(row)
+	doc, row = resolve_link(token, for_update=True)
+	return _send_code(doc, row)
 
 
 def sign(token: str, method: str, ip: str | None = None, user_agent: str | None = None, otp: str | None = None,
@@ -200,7 +221,7 @@ def decline(token: str, reason: str, ip: str | None = None) -> dict:
 	_save(doc, actor)
 	activity.log(doc.name, "Declined", actor, {"reason": reason})
 	return {"ok": True, "status": doc.status, "notify": notify.to_staff(doc.owner, "contract_declined", doc, None,
-		participant_name=_display_name(row), reason=reason)}
+		participant_name=who(row), reason=reason)}
 
 
 def get_signed_file(token: str) -> dict:
@@ -223,7 +244,7 @@ def get_signing_file(token: str, file_url: str) -> tuple[str, bytes]:
 
 def _staff_row(name: str, user: str, for_update: bool = False) -> tuple:
 	"""The contract and the user's own signer row (the one whose turn it is, if they hold several)."""
-	doc = frappe.get_doc(CONTRACT, name, for_update=for_update)
+	doc = _locked(name) if for_update else frappe.get_doc(CONTRACT, name)
 	rows = [p for p in doc.participants if cint(p.is_signer) and p.user == user]
 	if not rows:
 		frappe.throw(_("You are not signing this contract."), frappe.PermissionError)
@@ -240,7 +261,7 @@ def request_code_as_user(name: str, user: str) -> dict:
 	doc, row = _staff_row(name, user, for_update=True)
 	if reason := _closed(doc, row):
 		raise LinkError(reason)
-	return _send_code(row)
+	return _send_code(doc, row)
 
 
 # The shared core
@@ -253,7 +274,9 @@ def _check_code(row, otp) -> str | None:
 	if cint(row.otp_attempts) >= MAX_CODE_ATTEMPTS:
 		return _("Too many wrong codes. Request a new one.")
 	if not matches(str(otp or ""), row.otp_hash):
-		frappe.db.set_value(PARTICIPANT, row.name, "otp_attempts", cint(row.otp_attempts) + 1, update_modified=False)
+		# Atomic and capped, so parallel wrong codes can't each write a stale count + 1.
+		frappe.db.sql(f"update `tab{PARTICIPANT}` set otp_attempts = otp_attempts + 1 where name = %s and otp_attempts < %s",
+			(row.name, MAX_CODE_ATTEMPTS))
 		return _("Wrong code.")
 	return None
 
@@ -294,16 +317,14 @@ def _finalize(doc, actor: Actor) -> None:
 def _sign_participant(doc, row, method: str, actor: Actor, otp: str | None = None, image: str | None = None) -> dict:
 	"""Sign for one signer row. Locks the contract first and judges everything on the locked copy, so two last
 	signers signing at once complete it (and make its PDF) exactly once."""
-	doc = frappe.get_doc(CONTRACT, doc.name, for_update=True)
+	doc = _locked(doc.name)
 	row = next(p for p in doc.participants if p.name == row.name)
 	if reason := _closed(doc, row):
 		raise LinkError(reason)
 	_require_unsigned(row)
 	if row.name not in {p.name for p in current_turn(doc)}:
 		frappe.throw(_("It is not your turn to sign yet"))
-	writes = field_access_for(doc, row.role_key)
-	empty = [f.label for f in doc.fields if cint(f.required) and f.value in (None, "") and writes.get(f.field_key) == "write"]
-	if empty:
+	if empty := unfilled_required(doc, {row.role_key}, written=True):
 		frappe.throw(_("Fill {0} before signing.").format(", ".join(empty)))
 	expected = row.signature_method or "Click"
 	if method != expected:
@@ -318,6 +339,9 @@ def _sign_participant(doc, row, method: str, actor: Actor, otp: str | None = Non
 	items = []
 	if all(p.status == "Signed" for p in doc.participants if cint(p.is_signer)):
 		doc.status, doc.completed_on = "Completed", now
+		for p in doc.participants:  # every signer's read window covers the finished copy
+			if p.status == "Signed":
+				p.token_expires_on = add_days(now, READ_ONLY_DAYS)
 	else:  # the next turn's signers, who have no link yet (ordered signing)
 		sender, message = Actor(user=doc.owner), default_message(doc)
 		items = [i for p in current_turn(doc) if not p.token_hash for i in issue_link(doc, p, sender, message)]

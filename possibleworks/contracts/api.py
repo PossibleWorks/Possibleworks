@@ -273,6 +273,7 @@ def resend(name: str, participant: str) -> dict:
 @frappe.whitelist(methods=["POST"])
 def sign_as_user(name: str, method: str, otp: str | None = None, signature_image: str | None = None) -> dict:
 	require_enabled()
+	_drop_secrets()
 	return signing.sign_as_user(name, frappe.session.user, method, otp, signature_image)
 
 
@@ -356,6 +357,13 @@ def list_staff() -> list[dict]:
 	return [{"user": p["user"], "full_name": p["full_name"]} for p in people.list_people()]
 
 
+def _drop_secrets() -> None:
+	"""Take the code and the drawn image out of form_dict once read: Frappe copies form_dict into Error Log and
+	request logs, and its sanitizer only masks keys like token or password, so a raw code would sit there."""
+	for key in ("otp", "signature_image"):
+		frappe.form_dict.pop(key, None)
+
+
 # Outside signers. Plain whitelist, not allow_guest: only pw-server's public signing route calls these, with the
 # tenant admin key (the RFQ portal pattern). The raw token is the signer's credential; ip and user_agent are the
 # signer's own, passed on by pw-server.
@@ -373,9 +381,9 @@ def save_signer_fields(token: str, values: dict | str, ip: str | None = None, us
 
 
 @frappe.whitelist(methods=["POST"])
-def update_my_details(token: str, details: dict | str) -> dict:
+def update_my_details(token: str, details: dict | str, ip: str | None = None, user_agent: str | None = None) -> dict:
 	require_enabled()
-	return signing.update_my_details(token, frappe.parse_json(details))
+	return signing.update_my_details(token, frappe.parse_json(details), ip, user_agent)
 
 
 @frappe.whitelist(methods=["POST"])
@@ -388,6 +396,7 @@ def request_sms_code(token: str) -> dict:
 def sign(token: str, method: str, ip: str | None = None, user_agent: str | None = None, otp: str | None = None,
 		signature_image: str | None = None) -> dict:
 	require_enabled()
+	_drop_secrets()
 	return signing.sign(token, method, ip, user_agent, otp, signature_image)
 
 

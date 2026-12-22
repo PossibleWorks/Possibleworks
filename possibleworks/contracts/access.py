@@ -278,6 +278,13 @@ def is_frozen(doc) -> bool:
 	return any(p.status == "Signed" for p in doc.participants)
 
 
+def unfilled_required(doc, role_keys, written: bool) -> list[str]:
+	"""Labels of empty required fields that these roles may write (`written`), or that none of them may (not `written`).
+	Signers fill their own Write fields on their turn, so sending checks the rest and signing checks the signer's own."""
+	writes = {a.field_key for a in doc.field_access if a.access == "Write" and a.role_key in role_keys}
+	return [f.label for f in doc.fields if cint(f.required) and f.value in (None, "") and (f.field_key in writes) == written]
+
+
 def field_access_for(doc, role_key: str | None) -> dict[str, FieldAcc]:
 	"""One role's grid row; a field with no row is not listed (readable)."""
 	if not role_key:

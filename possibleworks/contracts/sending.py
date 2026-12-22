@@ -12,7 +12,8 @@ from frappe import _
 from frappe.utils import add_days, cint, get_datetime, now_datetime, today
 
 from possibleworks.contracts import activity, notify, status, versions
-from possibleworks.contracts.access import CONTRACT, EDITABLE_STATUSES, SENDABLE_STATUSES, TEMPLATE, require_contract_permission
+from possibleworks.contracts.access import (CONTRACT, EDITABLE_STATUSES, SENDABLE_STATUSES, TEMPLATE, require_contract_permission,
+	unfilled_required)
 from possibleworks.contracts.definition import check_signing_order
 from possibleworks.contracts.render import render
 from possibleworks.contracts.render_inputs import build_render_inputs
@@ -46,7 +47,8 @@ def _save(doc, actor: Actor) -> None:
 	doc.save(ignore_permissions=True)  # a server flow: the caller's access was checked in _load
 
 
-def _who(row) -> str:
+def who(row) -> str:
+	"""A participant as history and messages name them."""
 	return row.full_name or row.email or row.user
 
 
@@ -67,13 +69,11 @@ def _check_sendable(doc) -> list:
 			frappe.throw(_("Add someone to sign as {0}.").format(role.label))
 	for p in signers:
 		if not p.user and not p.email:
-			frappe.throw(_("{0} needs an email to sign.").format(_who(p)))
+			frappe.throw(_("{0} needs an email to sign.").format(who(p)))
 		if p.signature_method == "SMS" and not E164.match(p.mobile or ""):
-			frappe.throw(_("{0} signs by SMS, so their mobile must be in international format, like +919876543210.").format(_who(p)))
+			frappe.throw(_("{0} signs by SMS, so their mobile must be in international format, like +919876543210.").format(who(p)))
 	# Required fields a signer fills on their turn may wait; the rest are staff-owned and must be filled now.
-	signer_roles = {p.role_key for p in signers}
-	signer_writes = {a.field_key for a in doc.field_access if a.access == "Write" and a.role_key in signer_roles}
-	empty = [f.label for f in doc.fields if cint(f.required) and f.value in (None, "") and f.field_key not in signer_writes]
+	empty = unfilled_required(doc, {p.role_key for p in signers}, written=False)
 	if empty:
 		frappe.throw(_("Fill {0} before sending.").format(", ".join(empty)))
 	check_signing_order(doc, signers)
@@ -116,7 +116,7 @@ def send_for_signing(name: str, actor: Actor, message: str | None = None) -> dic
 	message = (message or "").strip() or default_message(doc)
 	items = [item for row in turn for item in issue_link(doc, row, actor, message)]
 	_save(doc, actor)
-	activity.log(name, "Sent", actor, {"to": [_who(row) for row in turn]})
+	activity.log(name, "Sent", actor, {"to": [who(row) for row in turn]})
 	return {"status": doc.status, "notify": items}
 
 
@@ -148,5 +148,5 @@ def resend(name: str, actor: Actor, participant: str) -> dict:
 	row.replaced_token_hash = row.token_hash
 	items = issue_link(doc, row, actor, default_message(doc))
 	_save(doc, actor)
-	activity.log(name, "Resent", actor, {"to": _who(row)})
+	activity.log(name, "Resent", actor, {"to": who(row)})
 	return {"notify": items}

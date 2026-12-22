@@ -25,6 +25,8 @@ def finalize(doc) -> str:
 	content = get_pdf(full_text(doc))
 	f = frappe.get_doc({"doctype": FILE, "file_name": f"{doc.name}.pdf", "attached_to_doctype": CONTRACT,
 		"attached_to_name": doc.name, "attached_to_field": FIELD, "is_private": 1, "content": content})
+	# shortcut: if something fails after this insert the transaction rolls back but the file stays on disk as an
+	# orphan; upgrade to a cleanup (or write after commit) if failures here become common.
 	f.insert(ignore_permissions=True)  # a server flow: the last signature was checked by the caller
 	doc.signed_pdf, doc.pdf_hash = f.file_url, hashlib.sha256(content).hexdigest()
 	frappe.db.set_value(CONTRACT, doc.name, {FIELD: doc.signed_pdf, "pdf_hash": doc.pdf_hash})
