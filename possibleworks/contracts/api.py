@@ -3,6 +3,7 @@
 """Contracts methods called through the pw-server broker as the logged-in user.
 Thin: check the switch and access, delegate, return. Doc permissions come from hooks."""
 
+import functools
 from typing import Literal
 
 import frappe
@@ -23,7 +24,7 @@ from possibleworks.contracts.render_inputs import build_render_inputs
 from possibleworks.contracts.settings import get_settings, require_enabled
 from possibleworks.contracts.templates import save_template as _save_template, template_dict
 from possibleworks.contracts.txn import fresh_reads
-from possibleworks.contracts.types import Actor
+from possibleworks.contracts.types import Actor, LinkError
 
 DATA_FIELD = "Contract Data Field"
 # Fields a browser may set. space_for is fixed once created (children must match their parent).
@@ -289,10 +290,12 @@ def resend(name: str, participant: str) -> dict:
 
 @frappe.whitelist(methods=["POST"])
 @fresh_reads
-def sign_as_user(name: str, method: str, otp: str | None = None, signature_image: str | None = None) -> dict:
+def sign_as_user(name: str, method: str, otp: str | None = None, signature_image: str | None = None,
+		ip: str | None = None, user_agent: str | None = None) -> dict:
+	"""ip and user_agent are the staff signer's own, set by pw-server (never from the browser body)."""
 	require_enabled()
 	_drop_secrets()
-	return signing.sign_as_user(name, frappe.session.user, method, otp, signature_image)
+	return signing.sign_as_user(name, frappe.session.user, method, otp, signature_image, ip, user_agent)
 
 
 @frappe.whitelist(methods=["POST"])
@@ -399,7 +402,23 @@ def _drop_secrets() -> None:
 # tenant admin key (the RFQ portal pattern). The raw token is the signer's credential; ip and user_agent are the
 # signer's own, passed on by pw-server.
 
-@frappe.whitelist()
+
+def _link_reply(fn):
+	"""A LinkError becomes {ok: False, reason, message} (pw-server reads the reason, not the text); its work is undone.
+	Put it under @fresh_reads."""
+
+	@functools.wraps(fn)
+	def wrapper(*args, **kwargs):
+		try:
+			return fn(*args, **kwargs)
+		except LinkError as e:
+			if not frappe.flags.in_test:  # IntegrationTestCase rolls each test back itself
+				frappe.db.rollback()
+			return {"ok": False, "reason": e.reason, "message": str(e)}
+
+	return wrapper
+
+@frappe.whitelist(methods=["POST"])
 @fresh_reads
 def get_signing_context(token: str, ip: str | None = None, user_agent: str | None = None) -> dict:
 	require_enabled()
@@ -408,6 +427,7 @@ def get_signing_context(token: str, ip: str | None = None, user_agent: str | Non
 
 @frappe.whitelist(methods=["POST"])
 @fresh_reads
+@_link_reply
 def save_signer_fields(token: str, values: dict | str, ip: str | None = None, user_agent: str | None = None) -> dict:
 	require_enabled()
 	return signing.save_signer_fields(token, frappe.parse_json(values), ip, user_agent)
@@ -415,6 +435,7 @@ def save_signer_fields(token: str, values: dict | str, ip: str | None = None, us
 
 @frappe.whitelist(methods=["POST"])
 @fresh_reads
+@_link_reply
 def update_my_details(token: str, details: dict | str, ip: str | None = None, user_agent: str | None = None) -> dict:
 	require_enabled()
 	return signing.update_my_details(token, frappe.parse_json(details), ip, user_agent)
@@ -422,6 +443,7 @@ def update_my_details(token: str, details: dict | str, ip: str | None = None, us
 
 @frappe.whitelist(methods=["POST"])
 @fresh_reads
+@_link_reply
 def request_sms_code(token: str) -> dict:
 	require_enabled()
 	return signing.request_sms_code(token)
@@ -429,6 +451,7 @@ def request_sms_code(token: str) -> dict:
 
 @frappe.whitelist(methods=["POST"])
 @fresh_reads
+@_link_reply
 def sign(token: str, method: str, ip: str | None = None, user_agent: str | None = None, otp: str | None = None,
 		signature_image: str | None = None) -> dict:
 	require_enabled()
@@ -438,19 +461,21 @@ def sign(token: str, method: str, ip: str | None = None, user_agent: str | None 
 
 @frappe.whitelist(methods=["POST"])
 @fresh_reads
+@_link_reply
 def decline(token: str, reason: str, ip: str | None = None) -> dict:
 	require_enabled()
 	return signing.decline(token, reason, ip)
 
 
-@frappe.whitelist()
+@frappe.whitelist(methods=["POST"])
 @fresh_reads
+@_link_reply
 def get_signed_file(token: str) -> dict:
 	require_enabled()
 	return signing.get_signed_file(token)
 
 
-@frappe.whitelist()
+@frappe.whitelist(methods=["POST"])
 def get_signing_file(token: str, file_url: str) -> None:
 	"""A file attached to the signer's contract (an image in the text) as a download reply."""
 	require_enabled()

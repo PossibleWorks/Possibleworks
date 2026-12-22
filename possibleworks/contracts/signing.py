@@ -107,11 +107,11 @@ def _details_block(doc, row) -> str | None:
 
 def get_signing_context(token: str, ip: str | None = None, user_agent: str | None = None) -> dict:
 	"""What the signing page shows: the text and fields as this signer may see them (hidden ones left out everywhere).
-	Never throws for a bad link: {ok: False, reason}. The first open marks the row Viewed; Viewed is logged once a day."""
+	Never throws for a bad link: {ok: False, reason, message}. The first open marks the row Viewed; Viewed is logged once a day."""
 	try:
 		doc, row = resolve_link(token)
 	except LinkError as e:
-		return {"ok": False, "reason": e.reason}
+		return {"ok": False, "reason": e.reason, "message": str(e)}
 	actor = Actor(participant=row.name, ip=ip, user_agent=user_agent)
 	if row.status == "Pending":
 		row.status = "Viewed"
@@ -245,9 +245,10 @@ def _staff_row(name: str, user: str, for_update: bool = False) -> tuple:
 	return doc, next((p for p in rows if p.name in turn), rows[0])
 
 
-def sign_as_user(name: str, user: str, method: str, otp: str | None = None, signature_image: str | None = None) -> dict:
+def sign_as_user(name: str, user: str, method: str, otp: str | None = None, signature_image: str | None = None,
+		ip: str | None = None, user_agent: str | None = None) -> dict:
 	doc, row = _staff_row(name, user)
-	return _sign_participant(doc, row, method, Actor(user=user), otp, signature_image)
+	return _sign_participant(doc, row, method, Actor(user=user, ip=ip, user_agent=user_agent), otp, signature_image)
 
 
 def request_code_as_user(name: str, user: str) -> dict:
