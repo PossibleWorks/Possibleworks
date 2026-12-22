@@ -17,7 +17,7 @@ from frappe.utils import add_days, cint, get_datetime, now_datetime, validate_em
 from possibleworks.contracts import activity, attachments, notify, pdf
 from possibleworks.contracts.access import CONTRACT, EDITABLE_STATUSES, PARTICIPANT, field_access, is_frozen, unfilled_required
 from possibleworks.contracts.render_inputs import render_visible
-from possibleworks.contracts.sending import content_hash, default_message, issue_link, who
+from possibleworks.contracts.sending import content_hash, default_message, issue_link, mask_mobile, who
 from possibleworks.contracts.settings import get_settings
 from possibleworks.contracts.turns import current_turn
 from possibleworks.contracts.types import Actor, LinkError
@@ -92,14 +92,6 @@ def _save(doc, actor: Actor) -> None:
 	doc.save(ignore_permissions=True)  # a server flow: the link (or the staff signer row) was checked by the caller
 
 
-def mask_mobile(mobile: str | None) -> str | None:
-	"""+919876543210 -> +91******3210."""
-	if not mobile:
-		return None
-	head = mobile[:3] if mobile.startswith("+") else ""
-	return head + "*" * max(len(mobile) - len(head) - 4, 2) + mobile[-4:]
-
-
 def _details_block(doc, row) -> str | None:
 	"""Why this signer may not change their details, or None."""
 	if get_settings().block_signee_edits:
@@ -136,7 +128,8 @@ def get_signing_context(token: str, ip: str | None = None, user_agent: str | Non
 	my = {"full_name": who(row), "email": row.email or (row.user and frappe.db.get_value("User", row.user, "email")),
 		"mobile_masked": mask_mobile(row.mobile), "signature_method": row.signature_method or "Click",
 		"can_edit_details": not read_only and not _details_block(doc, row)}
-	return {"ok": True, "read_only": read_only, "contract": {"title": doc.title, "html": html, "fields": fields, "my": my}}
+	return {"ok": True, "read_only": read_only, "contract": {"title": doc.title, "html": html, "source_pdf": doc.source_pdf,
+		"fields": fields, "my": my}}
 
 
 def save_signer_fields(token: str, values: dict, ip: str | None = None, user_agent: str | None = None) -> dict:
@@ -302,18 +295,6 @@ def _save_signature(doc, row, image) -> str:
 	return f.file_url
 
 
-def _finalize(doc, actor: Actor) -> None:
-	"""The signed copy. If it fails the signatures still stand: log it and retry in the background."""
-	frappe.db.savepoint("signed_pdf")
-	try:
-		pdf.finalize(doc)
-	except Exception:
-		frappe.db.rollback(save_point="signed_pdf")
-		frappe.log_error(f"Signed PDF failed for {doc.name}")
-		activity.log(doc.name, "PDF failed", actor)
-		frappe.enqueue("possibleworks.contracts.pdf.retry", name=doc.name, enqueue_after_commit=True)
-
-
 def _sign_participant(doc, row, method: str, actor: Actor, otp: str | None = None, image: str | None = None) -> dict:
 	"""Sign for one signer row. Locks the contract first and judges everything on the locked copy, so two last
 	signers signing at once complete it (and make its PDF) exactly once."""
@@ -349,6 +330,5 @@ def _sign_participant(doc, row, method: str, actor: Actor, otp: str | None = Non
 	activity.log(doc.name, "Signed", actor, {"method": method})
 	if doc.status == "Completed":
 		activity.log(doc.name, "Completed", actor)
-		items += notify.to_staff(doc.owner, "contract_completed", doc, None)
-		_finalize(doc, actor)
+		items += notify.completed(doc, pdf.finalize(doc))  # without the copy if it failed (pdf retries it)
 	return {"ok": True, "status": doc.status, "notify": items}

@@ -13,7 +13,7 @@ from possibleworks.contracts.sending import default_message
 from possibleworks.contracts.types import PARTY_KEYS, Actor
 
 DOC_KEYS = ("name", "title", "space", "template", "status", "owner", "creation", "sent_on", "expires_on",
-	"completed_on", "body_html")
+	"completed_on", "body_html", "source_pdf", "signed_pdf")
 ROLE_KEYS = ("role_key", "label", "party_key", "is_signer", "sign_order", "signature_method")
 # Never the token, code or signing-device columns.
 PARTICIPANT_KEYS = ("name", "role_key", "party_key", "user", "full_name", "email", "mobile", "access", "is_signer",

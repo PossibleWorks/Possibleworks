@@ -7,7 +7,7 @@ from typing import Literal
 
 import frappe
 
-from possibleworks.contracts import activity, attachments, contract_view, creation, drafts, links, people, sending, sharing, signing, status, tasks, values as contract_values, versions
+from possibleworks.contracts import activity, attachments, contract_view, creation, drafts, links, pdf, people, sending, sharing, signing, status, tasks, values as contract_values, versions
 from possibleworks.contracts.access import (
 	CONTRACT,
 	PREVIEWABLE,
@@ -198,6 +198,12 @@ def create_blank_contract(space: str, title: str) -> str:
 
 
 @frappe.whitelist(methods=["POST"])
+def create_from_pdf(space: str, title: str, file_url: str) -> str:
+	require_enabled()
+	return creation.create_from_pdf(space, title, file_url, frappe.session.user)
+
+
+@frappe.whitelist(methods=["POST"])
 @fresh_reads
 def set_field_values(name: str, values: dict | str) -> None:
 	require_enabled()
@@ -361,6 +367,14 @@ def get_file(file_url: str) -> None:
 	"""The file's bytes as a download reply, after attachments.read_file checked the caller can read its contract."""
 	require_enabled()
 	filename, content = attachments.read_file(file_url, frappe.session.user)
+	frappe.response.update({"type": "binary", "filename": filename, "filecontent": content})
+
+
+@frappe.whitelist()
+def download_pdf(name: str) -> None:
+	"""The signed copy (Completed) or a Draft preview, as a download reply."""
+	require_enabled()
+	filename, content = pdf.download(name, frappe.session.user)
 	frappe.response.update({"type": "binary", "filename": filename, "filecontent": content})
 
 

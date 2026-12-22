@@ -7,8 +7,10 @@ import frappe
 from frappe import _
 from frappe.utils import validate_email_address
 
+from possibleworks.contracts import pdf_source
 from possibleworks.contracts.access import CONTRACT, TEMPLATE
-from possibleworks.contracts.sanitize import sanitize
+from possibleworks.contracts.attachments import FILE, file_bytes
+from possibleworks.contracts.sanitize import is_file_url, sanitize
 from possibleworks.contracts.templates import CHILD_FIELDS, template_dict
 from possibleworks.contracts.types import PARTY_KEYS, Access
 
@@ -63,6 +65,22 @@ def create_from_template(template: str, space: str, title: str, participants: li
 
 def create_blank(space: str, title: str) -> str:
 	return _create({"title": title, "space": space}, [])
+
+
+def create_from_pdf(space: str, title: str, file_url: str, user: str) -> str:
+	"""Sign a PDF: a blank contract whose text is a PDF the user uploaded (private, theirs, not yet attached).
+	Signers are added on the contract page as for a blank contract; the File moves onto the contract."""
+	found = is_file_url(file_url) and frappe.db.get_value(FILE, {"file_url": file_url, "owner": user, "is_private": 1,
+		"attached_to_name": ("is", "not set")}, "name")
+	if not found:
+		frappe.throw(_("Upload the PDF first."), frappe.PermissionError)
+	pdf_source.page_count(file_bytes(found)[1])
+	name = create_blank(space, title)  # the insert checks Manage contracts on the space
+	# source_pdf is locked for client saves (access.LOCKED_CONTRACT_KEYS), so it is set here, after the checked insert.
+	frappe.db.set_value(CONTRACT, name, "source_pdf", file_url)
+	frappe.db.set_value(FILE, found, {"attached_to_doctype": CONTRACT, "attached_to_name": name,
+		"attached_to_field": "source_pdf"})
+	return name
 
 
 # A contract's own rows hold more than a template's: party details and filled values.

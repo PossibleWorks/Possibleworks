@@ -45,6 +45,25 @@ def to_staff(user: str, template: str, doc, sender: str | None, **extra) -> list
 	return [email(_email_of(user), template, **data), inapp(user, template, **data)]
 
 
+def completed(doc, file_url: str | None) -> list[dict]:
+	"""contract_completed to the owner and every participant, once per address; each email carries the signed copy
+	when there is one. Staff also get an in-app card; outsiders get no link (their signing link is read-only now)."""
+	attach = [{"file_url": file_url, "filename": f"{doc.name}.pdf"}] if file_url else []
+	items, seen = [], set()
+	for user, address in [(doc.owner, None), *((p.user, p.email) for p in doc.participants)]:
+		address = _email_of(user) if user else address
+		if not address or address in seen:
+			continue
+		seen.add(address)
+		group = to_staff(user, "contract_completed", doc, None) if user else \
+			[email(address, "contract_completed", **contract_data(doc, None))]
+		for item in group:
+			if item["channel"] == "email" and attach:
+				item["attachments"] = attach
+		items += group
+	return items
+
+
 def sign_request(doc, row, raw_token: str, sender: str | None, message: str | None = None) -> list[dict]:
 	"""A signer's link by email, acked so pw-server can mark it delivered. A staff signer also gets an in-app card to
 	the app page. The raw token goes only into the email's url, never into in-app (browser-bound) data."""

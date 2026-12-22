@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+	/* wkhtmltopdf is an old Qt-WebKit: block layout and absolute lengths only (no flexbox, no viewport units). */
+	body { font-family: Helvetica, Arial, sans-serif; font-size: 12px; line-height: 1.5; color: #111; }
+	table { border-collapse: collapse; width: 100%; margin: 8px 0; }
+	th, td { border: 1px solid #bbb; padding: 4px 6px; text-align: left; vertical-align: top; }
+	img { max-width: 100%; }
+
+	/* Same rules as CONTRACT_LAYOUT_CSS in pw-react-client-v3 src/components/molecules/Contracts/layout.ts, for the
+	   values in sanitize.LAYOUT_VALUES. Change all three together. */
+	div[data-block='logo'] img { max-width: 100%; max-height: 64px; }
+	div[data-block='logo'][data-size='small'] img { max-height: 40px; }
+	div[data-block='logo'][data-size='large'] img { max-height: 96px; }
+	div[data-block='logo'][data-align='center'] { text-align: center; }
+	div[data-block='logo'][data-align='right'] { text-align: right; }
+	img[data-width='25'] { width: 25%; }
+	img[data-width='50'] { width: 50%; }
+	img[data-width='75'] { width: 75%; }
+	img[data-width='100'] { width: 100%; }
+	img[data-align='center'] { display: block; margin-left: auto; margin-right: auto; }
+	img[data-align='right'] { display: block; margin-left: auto; }
+
+	div[data-block='page-break'] { page-break-after: always; }
+	ul.contract-toc { list-style: none; padding-left: 0; }
+	ul.contract-toc li.toc-h2 { padding-left: 16px; }
+	ul.contract-toc li.toc-h3 { padding-left: 32px; }
+	table.contract-signatures td { border: none; width: 50%; padding: 8px 12px 8px 0; }
+	table.contract-signatures img { max-height: 60px; max-width: 200px; }
+	table.contract-signatures p { margin: 2px 0; }
+	.page-break-before { page-break-before: always; }
+
+	.audit { font-size: 10px; }
+	.audit h2 { font-size: 14px; margin: 0 0 6px; }
+	.audit h3 { font-size: 12px; margin: 12px 0 4px; }
+	.audit td, .audit th { padding: 2px 4px; }
+	.audit .hash { font-family: Courier, monospace; word-wrap: break-word; }
+
+	.draft-watermark { position: fixed; top: 380px; left: 0; width: 100%; text-align: center; font-size: 120px;
+		color: #000; opacity: 0.08; -webkit-transform: rotate(-30deg); transform: rotate(-30deg); }
+</style>
+</head>
+<body>
+{% if draft %}<div class="draft-watermark">Draft</div>{% endif %}
+{{ body }}
+{% if audit %}<div class="{{ 'page-break-before' if audit_new_page else '' }}">{{ audit }}</div>{% endif %}
+</body>
+</html>

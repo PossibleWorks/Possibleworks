@@ -1,0 +1,35 @@
+{#- The audit page of a signed contract. Frappe's Jinja does not autoescape: every value goes through |e. Never pass
+    tokens, code hashes or field values here. -#}
+<div class="audit">
+	<h2>Audit trail</h2>
+	<table>
+		<tr><th>Contract</th><td>{{ contract.name|e }}</td></tr>
+		<tr><th>Title</th><td>{{ contract.title|e }}</td></tr>
+		<tr><th>Content fingerprint (SHA-256)</th><td class="hash">{{ (contract.content_hash or "")|e }}</td></tr>
+		<tr><th>Completed</th><td>{{ contract.completed_on|e }}</td></tr>
+		<tr><th>PDF generated</th><td>{{ generated_on|e }}</td></tr>
+	</table>
+
+	<h3>Signers</h3>
+	<table>
+		<tr><th>Signer</th><th>Method</th><th>Signed on</th><th>IP address</th><th>Device</th></tr>
+		{%- for s in signers %}
+		<tr>
+			<td>{{ s.name|e }}{% if s.email %}<br>{{ s.email|e }}{% endif %}{% if s.mobile %}<br>{{ s.mobile|e }}{% endif %}</td>
+			<td>{{ (s.method or "")|e }}</td>
+			<td>{{ (s.signed_on or s.status)|e }}</td>
+			<td>{% if s.ip %}{{ s.ip|e }}<br>(reported by PossibleWorks){% endif %}</td>
+			<td>{{ (s.user_agent or "")|e }}</td>
+		</tr>
+		<tr><td colspan="5">Fingerprint signed (SHA-256): <span class="hash">{{ (s.hash or "")|e }}</span></td></tr>
+		{%- endfor %}
+	</table>
+
+	<h3>Activity</h3>
+	<table>
+		<tr><th>Time</th><th>By</th><th>Action</th></tr>
+		{%- for a in activity %}
+		<tr><td>{{ a.time|e }}</td><td>{{ a.actor|e }}</td><td>{{ a.action|e }}</td></tr>
+		{%- endfor %}
+	</table>
+</div>

@@ -116,17 +116,34 @@ def _parties_html(parties: list[dict]) -> str:
 	return f'<p class="contract-parties">This agreement is made {verb} {joined}.</p>'
 
 
+SIGNATURE_METHODS = {"Click": "Signed by click", "Draw": "Drawn signature", "SMS": "Signed with an SMS code"}
+
+
 def _signatures_html(signers: list[dict]) -> str:
 	cells = []
 	for s in signers:
 		sig = f'<img src="{escape(s["signature_url"])}">' if is_file_url(s.get("signature_url")) else ""
-		signed = f"<br>{escape(fmt_value(s.get('signed_on'), 'Date'))}" if s.get("signed_on") else ""
+		if s.get("signed_on"):
+			state = f"Signed on {fmt_value(s['signed_on'], 'Date')}"
+			if method := SIGNATURE_METHODS.get(s.get("method") or ""):
+				state += f"<br>{escape(method)}"
+		else:
+			state = escape(str(s.get("status") or ""))
 		cells.append(
 			f"<td>{sig}<p><strong>{escape(str(s.get('label') or ''))}</strong></p>"
 			f"<p>{escape(str(s.get('full_name') or ''))}</p><p>{escape(str(s.get('title') or ''))}</p>"
-			f"<p>{escape(str(s.get('status') or ''))}{signed}</p></td>"
+			f"<p>{state}</p></td>"
 		)
-	return f"<table><tbody><tr>{''.join(cells)}</tr></tbody></table>" if cells else ""
+	return f'<table class="contract-signatures"><tbody><tr>{"".join(cells)}</tr></tbody></table>' if cells else ""
+
+
+def _toc_html(soup: BeautifulSoup) -> str:
+	"""The headings, in order, as a list (no page numbers: wkhtmltopdf can't print them inline)."""
+	items = "".join(
+		f'<li class="toc-{h.name}">{escape(text)}</li>'
+		for h in soup.find_all(["h1", "h2", "h3"]) if (text := h.get_text(" ", strip=True))
+	)
+	return f'<ul class="contract-toc">{items}</ul>' if items else ""
 
 
 def _fill(tag, fragment: str) -> None:
@@ -182,6 +199,10 @@ def render(
 			_fill(tag, _signatures_html(signers))
 		elif block == "logo" and is_file_url(logo_url):
 			_fill(tag, f'<img src="{escape(logo_url)}">')
+		elif block == "toc":
+			_fill(tag, _toc_html(soup))
+		elif block == "page-break":
+			tag.clear()  # kept empty: the PDF stylesheet breaks the page there
 		else:
 			tag.decompose()
 

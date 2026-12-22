@@ -9,9 +9,9 @@ import re
 
 import frappe
 from frappe import _
-from frappe.utils import add_days, cint, get_datetime, now_datetime, today
+from frappe.utils import add_days, cint, get_datetime, get_fullname, now_datetime, today
 
-from possibleworks.contracts import activity, notify, status, versions
+from possibleworks.contracts import activity, attachments, notify, status, versions
 from possibleworks.contracts.access import (CONTRACT, EDITABLE_STATUSES, SENDABLE_STATUSES, TEMPLATE, require_contract_permission,
 	unfilled_required)
 from possibleworks.contracts.definition import check_signing_order
@@ -49,7 +49,15 @@ def _save(doc, actor: Actor) -> None:
 
 def who(row) -> str:
 	"""A participant as history and messages name them."""
-	return row.full_name or row.email or row.user
+	return row.full_name or (row.user and get_fullname(row.user)) or row.email or row.user
+
+
+def mask_mobile(mobile: str | None) -> str | None:
+	"""+919876543210 -> +91******3210."""
+	if not mobile:
+		return None
+	head = mobile[:3] if mobile.startswith("+") else ""
+	return head + "*" * max(len(mobile) - len(head) - 4, 2) + mobile[-4:]
 
 
 def _check_sendable(doc) -> list:
@@ -80,13 +88,17 @@ def _check_sendable(doc) -> list:
 	return signers
 
 
-def full_text(doc) -> str:
-	"""The whole text with every current value filled and nothing hidden: what is sent, signed and printed."""
-	return render(doc.body_html, **build_render_inputs(doc, values={f.field_key: f.value for f in doc.fields}))
+def full_text(doc, signed: bool = False) -> str:
+	"""The whole text with every current value filled and nothing hidden: what is sent, signed and printed
+	(`signed` adds who signed, when and how to the signature block, for the PDF)."""
+	return render(doc.body_html, **build_render_inputs(doc, values={f.field_key: f.value for f in doc.fields}, signed=signed))
 
 
 def content_hash(doc) -> str:
-	"""SHA-256 of full_text: at send it fixes the sent text, at each signature the text that signer saw."""
+	"""SHA-256 of full_text (or of the uploaded PDF, for Sign a PDF): at send it fixes the sent text, at each
+	signature the text that signer saw."""
+	if doc.source_pdf:
+		return hashlib.sha256(attachments.read_contract_file(doc.name, doc.source_pdf)[1]).hexdigest()
 	return hashlib.sha256(full_text(doc).encode()).hexdigest()
 
 
