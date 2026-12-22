@@ -74,17 +74,25 @@ def _table_html(rows_json: str | None, options: str | None) -> str:
 	return f"<table><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table>"
 
 
+def _party_phrase(p: dict) -> str:
+	label = str(p.get("label") or p.get("referred_as") or p.get("party_key") or "Party")
+	name = str(p.get("legal_name") or "") or f"[{label}]"  # placeholder in template previews
+	text = f"<strong>{escape(name)}</strong>"
+	if p.get("address"):
+		text += f", {escape(str(p['address']))}"
+	if p.get("registration_no"):
+		text += f", registration no. {escape(str(p['registration_no']))}"
+	referred = str(p.get("referred_as") or "") or f"the {label}"
+	return f'{text} (hereinafter referred to as "{escape(referred)}")'
+
+
 def _parties_html(parties: list[dict]) -> str:
-	rows = "".join(
-		"<tr>"
-		+ "".join(
-			f"<td>{escape(str(p.get(k) or ''))}</td>"
-			for k in ("referred_as", "legal_name", "party_type", "registration_no", "address")
-		)
-		+ "</tr>"
-		for p in parties
-	)
-	return f"<table><tbody>{rows}</tbody></table>" if rows else ""
+	phrases = [_party_phrase(p) for p in parties]
+	if not phrases:
+		return ""
+	joined = phrases[0] if len(phrases) == 1 else ", ".join(phrases[:-1]) + " and " + phrases[-1]
+	verb = "by" if len(phrases) == 1 else "between"
+	return f'<p class="contract-parties">This agreement is made {verb} {joined}.</p>'
 
 
 def _signatures_html(signers: list[dict]) -> str:
