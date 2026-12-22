@@ -5,7 +5,7 @@
 
 import frappe
 from frappe import _
-from frappe.utils import formatdate
+from frappe.utils import escape_html, formatdate
 
 from possibleworks.contracts import activity, creation
 from possibleworks.contracts.access import CONTRACT, can_link, require_contract_permission
@@ -13,6 +13,8 @@ from possibleworks.contracts.types import Actor
 
 OPPOSITE = {"Amends": "Amended by", "Amended by": "Amends", "Renews": "Renewed by", "Renewed by": "Renews", "Related": "Related"}
 # What a caller may ask for; the other side is written for them.
+SUFFIX = " — Amendment"
+TITLE_MAX = 140  # Data field length
 REQUESTABLE = ("Amends", "Renews", "Related")
 
 
@@ -54,9 +56,13 @@ def link_contract(name: str, other: str, relation: str, actor: Actor) -> None:
 def unlink_contract(name: str, other: str, actor: Actor) -> None:
 	_require_link_access((name, other), actor.user)
 	docs = _lock(name, other)
+	if not any(r.linked_contract == other for r in docs[name].links):
+		return
 	for mine, theirs in ((name, other), (other, name)):
+		relation = next(r.relation for r in docs[mine].links if r.linked_contract == theirs)
 		docs[mine].links = [r for r in docs[mine].links if r.linked_contract != theirs]
 		_save(docs[mine], actor)
+		activity.log(mine, "Unlinked", actor, {"other": theirs, "relation": relation})
 
 
 def create_amendment(name: str, actor: Actor) -> str:
@@ -66,7 +72,7 @@ def create_amendment(name: str, actor: Actor) -> str:
 	src = frappe.get_doc(CONTRACT, name, for_update=True)
 	if src.status != "Completed":
 		frappe.throw(_("Only a completed contract can be amended."))
-	note = f"<p>This amends contract {src.name} signed on {formatdate(src.completed_on)}.</p>"
-	new = creation.create_from_contract(src, f"{src.title} — Amendment", note + (src.body_html or ""))
+	note = f"<p>This amends contract {escape_html(src.name)} signed on {escape_html(formatdate(src.completed_on))}.</p>"
+	new = creation.create_from_contract(src, f"{src.title[:TITLE_MAX - len(SUFFIX)]}{SUFFIX}", note + (src.body_html or ""))
 	_add_pair(new, name, "Amends", actor)
 	return new

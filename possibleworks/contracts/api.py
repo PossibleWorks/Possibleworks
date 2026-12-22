@@ -267,20 +267,3 @@ def create_amendment(name: str) -> str:
 	require_enabled()
 	return links.create_amendment(name, Actor(user=frappe.session.user))
 
-
-@frappe.whitelist(methods=["POST"])
-def link_contract(name: str, other: str, relation: Literal["Amends", "Renews", "Related"]) -> None:
-	require_enabled()
-	links.link_contract(name, other, relation, Actor(user=frappe.session.user))
-
-
-@frappe.whitelist(methods=["POST"])
-def unlink_contract(name: str, other: str) -> None:
-	require_enabled()
-	links.unlink_contract(name, other, Actor(user=frappe.session.user))
-
-
-@frappe.whitelist(methods=["POST"])
-def create_amendment(name: str) -> str:
-	require_enabled()
-	return links.create_amendment(name, Actor(user=frappe.session.user))

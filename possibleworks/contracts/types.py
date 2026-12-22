@@ -20,6 +20,10 @@ class Actor:
 	user_agent: str | None = None
 
 
+# Party columns that make up a contract's parties (what a signer agrees to, and what an amendment copies).
+PARTY_KEYS = ("party_key", "label", "party_type", "legal_name", "address", "registration_no", "referred_as")
+
+
 class ContractFrozenError(frappe.ValidationError):
 	"""Values are locked after the first signature."""
 

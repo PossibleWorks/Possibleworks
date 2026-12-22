@@ -10,7 +10,7 @@ from frappe.utils import validate_email_address
 from possibleworks.contracts.access import CONTRACT, TEMPLATE
 from possibleworks.contracts.sanitize import sanitize
 from possibleworks.contracts.templates import CHILD_FIELDS, template_dict
-from possibleworks.contracts.types import Access
+from possibleworks.contracts.types import PARTY_KEYS, Access
 
 ACCESS_LEVELS = ("View", "Fill", "Edit", "Full")
 PERSON_KEYS = ("user", "email", "full_name", "mobile")
@@ -66,7 +66,6 @@ def create_blank(space: str, title: str) -> str:
 
 
 # A contract's own rows hold more than a template's: party details and filled values.
-PARTY_KEYS = ("party_key", "label", "party_type", "legal_name", "address", "registration_no", "referred_as")
 COPY_EXTRA = {"parties": PARTY_KEYS, "fields": ("value",)}
 
 
