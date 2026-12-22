@@ -96,17 +96,33 @@ def require_contracts_role(user: str | None = None) -> None:
 		frappe.throw(frappe._("Not permitted."), frappe.PermissionError)
 
 
+def _report_people(users) -> dict[str, bool]:
+	"""Enabled members holding a Contracts role, each mapped to whether they are a Contract Admin."""
+	enabled = set(frappe.get_all("User", filters={"name": ["in", list(users)], "enabled": 1}, pluck="name")) if users else set()
+	held = frappe.get_all("Has Role", filters={"parenttype": "User", "parent": ["in", list(enabled)],
+		"role": ["in", CONTRACT_ROLES]}, fields=["parent", "role"]) if enabled else []
+	roles: dict[str, set] = {}
+	for h in held:
+		roles.setdefault(h.parent, set()).add(h.role)
+	return {u: u == "Administrator" or bool(ADMIN_ROLES & roles.get(u, set()))
+		for u in enabled if u == "Administrator" or u in roles}
+
+
 def space_access_report() -> list[dict]:
-	"""Contract Admin only: every member's level on every space, granted on the space itself (direct) or on an
-	ancestor (inherited); a direct grant that is the highest level counts as direct. Admin roles are not listed."""
+	"""Contract Admin only: every member's level on every space (both trees), granted on the space itself (direct) or
+	on an ancestor (inherited); a direct grant that is the highest level counts as direct. Members who are disabled or
+	hold no Contracts role are left out (they reach nothing); a Contract Admin member shows as "Admin" (they reach
+	every space through the role, so admins who are no space's member are not listed)."""
 	require_contract_admin()
-	spaces = frappe.get_all(SPACE, fields=["name", "space_name", "parent_contract_space", "lft", "rgt"], order_by="lft asc")
+	spaces = frappe.get_all(SPACE, fields=["name", "space_name", "parent_contract_space", "space_for", "lft", "rgt"],
+		order_by="lft asc")
 	names = {s.name: s for s in spaces}
 	by_user: dict[str, list] = {}
 	direct: dict[tuple[str, str], list] = {}
 	for lft, rgt, level, user, space in _grant_rows():
 		by_user.setdefault(user, []).append((lft, rgt, level))
 		direct.setdefault((user, space), []).append((lft, rgt, level))
+	people = _report_people(by_user)
 
 	def path(s) -> str:
 		parts = []
@@ -120,11 +136,11 @@ def space_access_report() -> list[dict]:
 		where = path(s)
 		for user, grants in sorted(by_user.items()):
 			level = _level(s.lft, s.rgt, grants)
-			if not level:
+			if not level or user not in people:
 				continue
 			own = _level(s.lft, s.rgt, direct.get((user, s.name), []))
-			report.append({"space": s.name, "path": where, "user": user, "access": level,
-				"via": "direct" if own == level else "inherited"})
+			report.append({"space": s.name, "path": where, "tree": s.space_for, "user": user,
+				"access": "Admin" if people[user] else level, "via": "direct" if own == level else "inherited"})
 	return report
 
 

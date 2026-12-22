@@ -28,10 +28,8 @@ def participant_row(data, roles: dict) -> dict:
 	if access not in ACCESS_LEVELS:
 		frappe.throw(_("Participant access must be one of {0}.").format(", ".join(ACCESS_LEVELS)))
 	row = {"access": access, **{k: data[k] for k in PERSON_KEYS if data.get(k)}}
-	# A user row is checked (enabled staff) by the contract's validate; their signing details fill what was not sent.
-	if row.get("user"):
-		row = {**contacts.staff_prefill(row["user"]), **row}
-	else:
+	# A user row is checked (enabled staff) by the contract's validate.
+	if not row.get("user"):
 		if not (row.get("email") and row.get("full_name")):
 			frappe.throw(_("A participant needs a user, or an email and a full name."))
 		validate_email_address(row["email"], throw=True)
@@ -43,6 +41,8 @@ def participant_row(data, roles: dict) -> dict:
 		if not role:
 			frappe.throw(_("Unknown role {0}.").format(data["role_key"]))
 		row.update(role_key=role.role_key, **{k: role.get(k) for k in ROLE_KEYS})
+	if row.get("user") and row.get("is_signer"):  # a staff signer: their signing details fill what was not sent
+		row = {**contacts.staff_prefill(row["user"]), **row}
 	return row
 
 
