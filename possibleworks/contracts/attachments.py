@@ -7,6 +7,7 @@ import frappe
 from frappe import _
 
 from possibleworks.contracts.access import CONTRACT, require_contract_permission
+from possibleworks.contracts.render_inputs import company_logo_url
 from possibleworks.contracts.sanitize import is_file_url
 
 MAX_BYTES = 20 * 1024 * 1024  # same limit pw-server applies before forwarding
@@ -36,12 +37,20 @@ def read_file(file_url: str, user: str) -> tuple[str, bytes]:
 	"""(file name, bytes) of a file attached to a contract the user can read. Unknown, unattached and
 	forbidden files all get the same PermissionError, so a reply never reveals that a file exists."""
 	if is_file_url(file_url):
+		if file_url == company_logo_url():  # the logo block's image: shown on every contract
+			logo = frappe.db.get_value(FILE, {"file_url": file_url, "is_private": 0})
+			if logo:
+				return _bytes(logo)
 		for f in frappe.get_all(FILE, filters={"file_url": file_url, "attached_to_doctype": CONTRACT},
 				fields=["name", "attached_to_name"]):
 			if frappe.db.exists(CONTRACT, f.attached_to_name) and frappe.has_permission(CONTRACT, "read", f.attached_to_name, user=user):
-				doc = frappe.get_doc(FILE, f.name)
-				doc.validate_file_path()
-				# Raw bytes: get_content() would decode text files to str.
-				with open(doc.get_full_path(), "rb") as fh:
-					return doc.file_name, fh.read()
+				return _bytes(f.name)
 	frappe.throw(_("Not permitted."), frappe.PermissionError)
+
+
+def _bytes(file_name: str) -> tuple[str, bytes]:
+	doc = frappe.get_doc(FILE, file_name)
+	doc.validate_file_path()
+	# Raw bytes: get_content() would decode text files to str.
+	with open(doc.get_full_path(), "rb") as fh:
+		return doc.file_name, fh.read()
