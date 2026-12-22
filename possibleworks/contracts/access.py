@@ -123,6 +123,7 @@ CONTRACT = "Possibleworks Contract"
 PARTICIPANT = "Possibleworks Contract Participant"
 VERSION = "Possibleworks Contract Version"
 ACTIVITY = "Possibleworks Contract Activity"
+TASK = "Possibleworks Contract Task"
 PREVIEWABLE = (TEMPLATE, CONTRACT)
 ACCESS_RANK = {"View": 1, "Fill": 2, "Edit": 3, "Full": 4}
 # What each space level grants on the contracts inside that space.
@@ -190,7 +191,7 @@ def contract_access(doc, user: str, stored=None) -> Access | None:
 	return _max_access([_staff_access(user, stored), *_row_access(user, stored)])
 
 
-def _signature(rows, keys) -> list[tuple]:
+def row_signature(rows, keys) -> list[tuple]:
 	return sorted(tuple(str(r.get(k) or "") for k in keys) for r in rows)
 
 
@@ -231,8 +232,8 @@ def check_contract_changes(doc, stored, user: str | None = None) -> None:
 		return
 	if doc.owner != stored.owner:
 		frappe.throw(frappe._("Only a Contract Admin can change the owner."), frappe.PermissionError)
-	changed = (_signature(doc.participants, PARTICIPANT_KEYS) != _signature(stored.participants, PARTICIPANT_KEYS)
-		or _signature(doc.field_access, FIELD_ACCESS_KEYS) != _signature(stored.field_access, FIELD_ACCESS_KEYS))
+	changed = (row_signature(doc.participants, PARTICIPANT_KEYS) != row_signature(stored.participants, PARTICIPANT_KEYS)
+		or row_signature(doc.field_access, FIELD_ACCESS_KEYS) != row_signature(stored.field_access, FIELD_ACCESS_KEYS))
 	if changed and contract_access(doc, user, stored) != "Full":
 		frappe.throw(frappe._("Only someone with Full access can change who has access."), frappe.PermissionError)
 
@@ -375,12 +376,21 @@ def _history_conditions(doctype: str, user, min_access: Access) -> str:
 	return f"`tab{doctype}`.`possibleworks_contract` in (select `name` from `tab{CONTRACT}` where {cond})" if cond else ""
 
 
+def task_has_permission(doc, ptype=None, user=None) -> bool:
+	"""Tasks (hooks.py): readable exactly when their contract is; written only by the task services."""
+	return _history_has_permission(doc, ptype, user, "read")
+
+
 def version_query_conditions(user=None) -> str:
 	return _history_conditions(VERSION, user, "Edit")
 
 
 def activity_query_conditions(user=None) -> str:
 	return _history_conditions(ACTIVITY, user, "View")
+
+
+def task_query_conditions(user=None) -> str:
+	return _history_conditions(TASK, user, "View")
 
 
 def require_contract_permission(name: str, ptype: str, user: str) -> None:

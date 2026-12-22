@@ -7,7 +7,7 @@ from typing import Literal
 
 import frappe
 
-from possibleworks.contracts import activity, creation, people, values as contract_values, versions
+from possibleworks.contracts import activity, creation, people, sharing, status, tasks, values as contract_values, versions
 from possibleworks.contracts.access import (
 	CONTRACT,
 	PREVIEWABLE,
@@ -217,3 +217,28 @@ def restore_version(version: str) -> None:
 def list_activity(name: str) -> list[dict]:
 	require_enabled()
 	return activity.list_activity(name, frappe.session.user)
+
+
+@frappe.whitelist(methods=["POST"])
+def share(name: str, people: list | str) -> dict:
+	require_enabled()
+	return sharing.share(name, frappe.parse_json(people), Actor(user=frappe.session.user))
+
+
+@frappe.whitelist(methods=["POST"])
+def add_task(name: str, task_type: str, assignee: str, due_on: str | None = None, blocks_signing: int = 0,
+		remind_days_before: int | None = None) -> dict:
+	require_enabled()
+	return tasks.add_task(name, task_type, assignee, due_on, blocks_signing, remind_days_before, actor=Actor(user=frappe.session.user))
+
+
+@frappe.whitelist(methods=["POST"])
+def decide_task(task: str, decision: Literal["Approve", "Reject", "Done"], comment: str | None = None) -> dict:
+	require_enabled()
+	return tasks.decide_task(task, decision, comment, actor=Actor(user=frappe.session.user))
+
+
+@frappe.whitelist(methods=["POST"])
+def submit_for_approval(name: str) -> dict:
+	require_enabled()
+	return status.submit_for_approval(name, Actor(user=frappe.session.user))

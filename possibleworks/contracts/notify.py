@@ -1,0 +1,39 @@
+# Copyright (c) 2026, Possibleworks and contributors
+# For license information, please see license.txt
+
+"""NotifyItem builders. Frappe never sends anything itself: replies carry {"notify": [...]} and pw-server delivers them."""
+
+import frappe
+from frappe.utils import get_fullname
+
+from possibleworks.contracts.settings import get_settings
+
+
+def _email_of(user: str) -> str:
+	return frappe.db.get_value("User", user, "email") or user
+
+
+def email(to: str, template: str, **data) -> dict:
+	return {"channel": "email", "to": to, "template": template, "data": data}
+
+
+def inapp(user: str, template: str, **data) -> dict:
+	"""pw-server matches the in-app recipient by email."""
+	return {"channel": "inapp", "to": _email_of(user), "template": template, "data": data}
+
+
+def contract_url(name: str) -> str | None:
+	"""The PossibleWorks app page of a contract (staff only, never a signing link)."""
+	base = get_settings().portal_base_url
+	return f"{base}/contracts/{name}" if base else None
+
+
+def contract_data(doc, sender: str | None) -> dict:
+	"""The data every contract template shares, without a link."""
+	return {"contract_title": doc.title, "sender_name": get_fullname(sender) if sender else None}
+
+
+def to_staff(user: str, template: str, doc, sender: str | None) -> list[dict]:
+	"""A staff user gets an email and an in-app card, both linking to the contract in the app."""
+	data = {**contract_data(doc, sender), "url": contract_url(doc.name)}
+	return [email(_email_of(user), template, **data), inapp(user, template, **data)]

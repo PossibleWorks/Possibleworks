@@ -18,7 +18,7 @@ PERSON_KEYS = ("user", "email", "full_name", "mobile")
 ROLE_KEYS = ("party_key", "is_signer", "sign_order", "signature_method")
 
 
-def _participant_row(data, roles: dict) -> dict:
+def participant_row(data, roles: dict) -> dict:
 	"""One validated participant row; only allowlisted keys are read."""
 	if not isinstance(data, dict):
 		frappe.throw(_("Each participant must be an object."))
@@ -43,7 +43,7 @@ def _create(values: dict, participants: list[dict]) -> str:
 	doc = frappe.get_doc({"doctype": CONTRACT, **values})
 	roles = {r.role_key: r for r in doc.roles}
 	for p in participants or []:
-		doc.append("participants", _participant_row(p, roles))
+		doc.append("participants", participant_row(p, roles))
 	doc.insert()
 	return doc.name
 

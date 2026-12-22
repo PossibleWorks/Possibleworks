@@ -105,6 +105,7 @@ permission_query_conditions = {
 	"Possibleworks Contract": "possibleworks.contracts.access.contract_query_conditions",
 	"Possibleworks Contract Version": "possibleworks.contracts.access.version_query_conditions",
 	"Possibleworks Contract Activity": "possibleworks.contracts.access.activity_query_conditions",
+	"Possibleworks Contract Task": "possibleworks.contracts.access.task_query_conditions",
 }
 
 has_permission = {
@@ -114,6 +115,7 @@ has_permission = {
 	"Possibleworks Contract": "possibleworks.contracts.access.contract_has_permission",
 	"Possibleworks Contract Version": "possibleworks.contracts.access.version_has_permission",
 	"Possibleworks Contract Activity": "possibleworks.contracts.access.activity_has_permission",
+	"Possibleworks Contract Task": "possibleworks.contracts.access.task_has_permission",
 }
 
 after_install = "possibleworks.setup.after_install.set_default_branding"
@@ -138,8 +140,8 @@ website_context = {
 # ---------------
 # Hook on document methods and events
 
-# A contract's own delete removes its (insert-only) history rows; the link check must not block it.
-ignore_links_on_delete = ["Possibleworks Contract Version", "Possibleworks Contract Activity"]
+# A contract's own delete removes its history and task rows; the link check must not block it.
+ignore_links_on_delete = ["Possibleworks Contract Version", "Possibleworks Contract Activity", "Possibleworks Contract Task"]
 
 doc_events = {
 	"Possibleworks Contract": {"on_update": "possibleworks.contracts.events.on_contract_update"},
