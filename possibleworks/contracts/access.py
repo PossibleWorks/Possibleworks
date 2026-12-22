@@ -340,6 +340,13 @@ def _check_body_lock(doc, stored) -> None:
 		frappe.throw(frappe._("The text of a sent contract can't change. Withdraw it first."), frappe.PermissionError)
 
 
+def _keep_private_note(doc, stored, user: str) -> None:
+	"""Only the owner reads or writes the private note. Other users' forms never hold it (it's not readable to them),
+	so their client save would write it back empty: keep the stored note instead."""
+	if stored and user != stored.owner:
+		doc.private_note = frappe.db.get_value(CONTRACT, doc.name, "private_note")
+
+
 def check_contract_changes(doc, stored, user: str | None = None) -> None:
 	"""Called first in validate with the stored state (None for a new contract). On every save the sent text stays locked.
 	On every client save: locked columns
@@ -350,6 +357,7 @@ def check_contract_changes(doc, stored, user: str | None = None) -> None:
 		return
 	_check_locked_columns(doc, stored)
 	_check_signing_people(doc, stored)
+	_keep_private_note(doc, stored, user)
 	if doc.is_new() or is_contract_admin(user):
 		return
 	if doc.owner != stored.owner:
