@@ -1,0 +1,51 @@
+# Copyright (c) 2026, Possibleworks and contributors
+# For license information, please see license.txt
+
+"""Maps a template or contract doc to the inputs of render.render (the only place that does).
+
+Works on any doc with parties / roles / fields / field_access, so contracts reuse it.
+"""
+
+import frappe
+from frappe.utils import cint, get_fullname
+
+from possibleworks.contracts.access import field_access_for
+from possibleworks.contracts.render import render
+from possibleworks.contracts.types import PARTY_KEYS, FieldAcc
+
+
+def build_render_inputs(doc, *, as_role: str | None = None, values: dict | None = None, signed: bool = False) -> dict:
+	"""Keyword arguments for render(); `values` defaults to empty (a template has none). `signed` fills the signature
+	block with who signed, when and how (the PDF); otherwise it shows the signing roles only."""
+	return {
+		"fields": {f.field_key: {"label": f.label, "fieldtype": f.fieldtype, "options": f.options} for f in doc.fields},
+		"values": values or {},
+		# A template's parties have a label only; a contract's also carry their details.
+		"parties": [{**{k: p.get(k) for k in PARTY_KEYS}, "referred_as": p.get("referred_as") or p.label} for p in doc.parties],
+		"signers": signer_details(doc) if signed else
+			[{"label": r.label} for r in sorted(doc.roles, key=lambda r: r.sign_order or 0) if r.is_signer],
+		"access": field_access_for(doc, as_role),
+		"logo_url": company_logo_url(),
+	}
+
+
+def signer_details(doc) -> list[dict]:
+	"""A contract's signers in signing order, as the signature block shows them."""
+	labels = {r.role_key: r.label for r in doc.roles}
+	return [{
+		"label": labels.get(p.role_key) or "", "full_name": p.full_name or (p.user and get_fullname(p.user)),
+		"status": p.status, "signed_on": p.signed_on, "method": p.signature_method or "Click",
+		"signature_url": p.signature_file,
+	} for p in sorted((p for p in doc.participants if cint(p.is_signer)), key=lambda p: cint(p.sign_order))]
+
+
+def render_visible(doc, access: dict[str, FieldAcc], signed: bool = False) -> tuple[dict, str]:
+	"""(values, html) for one viewer: only the fields `access` leaves visible, and the text rendered with just those."""
+	values = {f.field_key: f.value for f in doc.fields if access.get(f.field_key, "hidden") != "hidden"}
+	return values, render(doc.body_html, **{**build_render_inputs(doc, values=values, signed=signed), "access": access})
+
+
+def company_logo_url() -> str | None:
+	"""The default company's logo; render() drops anything that isn't a local file URL."""
+	company = frappe.defaults.get_global_default("company")
+	return frappe.db.get_value("Company", company, "company_logo") if company else None

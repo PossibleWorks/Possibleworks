@@ -1,0 +1,160 @@
+{
+ "actions": [],
+ "creation": "2026-12-21 00:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "title",
+  "space",
+  "body_section",
+  "body_html",
+  "parties_section",
+  "parties",
+  "roles",
+  "fields_section",
+  "fields",
+  "field_access",
+  "defaults_section",
+  "default_message",
+  "default_signature_method",
+  "reminder_every_days",
+  "valid_for_days"
+ ],
+ "fields": [
+  {
+   "fieldname": "title",
+   "fieldtype": "Data",
+   "label": "Title",
+   "reqd": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "space",
+   "fieldtype": "Link",
+   "label": "Space",
+   "options": "Contract Space",
+   "reqd": 1,
+   "in_list_view": 1,
+   "ignore_user_permissions": 1
+  },
+  {
+   "fieldname": "body_section",
+   "fieldtype": "Section Break",
+   "label": "Body"
+  },
+  {
+   "fieldname": "body_html",
+   "fieldtype": "Long Text",
+   "label": "Body"
+  },
+  {
+   "fieldname": "parties_section",
+   "fieldtype": "Section Break",
+   "label": "Parties and Roles"
+  },
+  {
+   "fieldname": "parties",
+   "fieldtype": "Table",
+   "label": "Parties",
+   "options": "Possibleworks Contract Template Party"
+  },
+  {
+   "fieldname": "roles",
+   "fieldtype": "Table",
+   "label": "Roles",
+   "options": "Possibleworks Contract Template Role"
+  },
+  {
+   "fieldname": "fields_section",
+   "fieldtype": "Section Break",
+   "label": "Fields and Access"
+  },
+  {
+   "fieldname": "fields",
+   "fieldtype": "Table",
+   "label": "Fields",
+   "options": "Possibleworks Contract Template Field"
+  },
+  {
+   "fieldname": "field_access",
+   "fieldtype": "Table",
+   "label": "Field Access",
+   "options": "Possibleworks Contract Template Field Access"
+  },
+  {
+   "fieldname": "defaults_section",
+   "fieldtype": "Section Break",
+   "label": "Defaults"
+  },
+  {
+   "fieldname": "default_message",
+   "fieldtype": "Small Text",
+   "label": "Default Message"
+  },
+  {
+   "fieldname": "default_signature_method",
+   "fieldtype": "Select",
+   "label": "Default Signature Method",
+   "options": "Click\nDraw\nSMS",
+   "default": "Click"
+  },
+  {
+   "fieldname": "reminder_every_days",
+   "fieldtype": "Int",
+   "label": "Reminder Every Days",
+   "default": "3"
+  },
+  {
+   "fieldname": "valid_for_days",
+   "fieldtype": "Int",
+   "label": "Valid For Days",
+   "default": "30"
+  }
+ ],
+ "links": [],
+ "module": "Contracts",
+ "name": "Possibleworks Contract Template",
+ "owner": "Administrator",
+ "modified": "2026-12-21 00:00:00.000000",
+ "modified_by": "Administrator",
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1,
+   "write": 1,
+   "create": 1,
+   "delete": 1,
+   "export": 1,
+   "report": 1,
+   "share": 1,
+   "email": 1,
+   "print": 1
+  },
+  {
+   "role": "Contract Admin",
+   "read": 1,
+   "write": 1,
+   "create": 1,
+   "delete": 1,
+   "export": 1,
+   "report": 1,
+   "share": 1,
+   "email": 1,
+   "print": 1
+  },
+  {
+   "role": "Contract User",
+   "read": 1,
+   "write": 1,
+   "create": 1,
+   "delete": 1,
+   "report": 1
+  }
+ ],
+ "autoname": "format:PWT-{#####}",
+ "naming_rule": "Expression",
+ "title_field": "title",
+ "track_changes": 1
+}

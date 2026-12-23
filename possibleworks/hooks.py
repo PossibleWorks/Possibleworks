@@ -100,10 +100,23 @@ doctype_list_js = {
 # access (get_doc, read_doc, upload_file). HR roles are unaffected.
 permission_query_conditions = {
 	"Onboarding Applicant": "possibleworks.onboarding.doctype.onboarding_applicant.onboarding_applicant.get_permission_query_conditions",
+	"Contract Space": "possibleworks.contracts.access.space_query_conditions",
+	"Possibleworks Contract Template": "possibleworks.contracts.access.template_query_conditions",
+	"Possibleworks Contract": "possibleworks.contracts.access.contract_query_conditions",
+	"Possibleworks Contract Version": "possibleworks.contracts.access.version_query_conditions",
+	"Possibleworks Contract Activity": "possibleworks.contracts.access.activity_query_conditions",
+	"Possibleworks Contract Task": "possibleworks.contracts.access.task_query_conditions",
 }
 
 has_permission = {
 	"Onboarding Applicant": "possibleworks.onboarding.doctype.onboarding_applicant.onboarding_applicant.has_permission",
+	"Contract Space": "possibleworks.contracts.access.space_has_permission",
+	"Possibleworks Contract Template": "possibleworks.contracts.access.template_has_permission",
+	"Possibleworks Contract": "possibleworks.contracts.access.contract_has_permission",
+	"Possibleworks Contract Version": "possibleworks.contracts.access.version_has_permission",
+	"Possibleworks Contract Activity": "possibleworks.contracts.access.activity_has_permission",
+	"Possibleworks Contract Task": "possibleworks.contracts.access.task_has_permission",
+	"Contract Data Field": "possibleworks.contracts.access.data_field_has_permission",
 }
 
 after_install = "possibleworks.setup.after_install.set_default_branding"
@@ -128,7 +141,12 @@ website_context = {
 # ---------------
 # Hook on document methods and events
 
+# A contract's own delete removes its history and task rows; the link check must not block it.
+ignore_links_on_delete = ["Possibleworks Contract Version", "Possibleworks Contract Activity", "Possibleworks Contract Task"]
+
 doc_events = {
+	"Possibleworks Contract": {"on_update": "possibleworks.contracts.events.on_contract_update"},
+	"DocShare": {"validate": "possibleworks.contracts.access.refuse_contract_docshare"},
 	"Leave Application": {
 		"before_validate": "possibleworks.request_overlap.validate_no_attendance_request_overlap",
 		"validate": "possibleworks.leave_application.validate_custom_attachments_required",
@@ -299,6 +317,11 @@ fixtures = [
     # per-user/per-site data and must be granted manually via the User form on each site.
     {
         "doctype": "Role",
-        "filters": [["name", "in", ["Attendance Sync Admin"]]],
+        "filters": [["name", "in", ["Attendance Sync Admin", "Contract Admin", "Contract User"]]],
+    },
+    # One-role profiles so a contract role survives on users whose roles come from Role Profiles.
+    {
+        "doctype": "Role Profile",
+        "filters": [["name", "in", ["Contract Admin", "Contract User"]]],
     },
 ]
