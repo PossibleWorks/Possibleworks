@@ -170,10 +170,14 @@ doc_events = {
 	# Material Request the same way, but through Purchase Order's own `status_updater`
 	# list, which cannot be extended from another app without overriding the class.
 	# `on_update_after_submit` is needed too: PO's "Update Items" edits qty in place.
+	# after_insert / on_submit also attach the RFQ's stored AI quotation comparison
+	# (finance/quotation_comparison_file.py); on_submit only fills a gap after_insert left.
 	"Purchase Order": {
+		"after_insert": "possibleworks.finance.quotation_comparison_file.attach_to_purchase_order",
 		"on_submit": [
 			"possibleworks.finance.purchase_indent_status.update_from_purchase_order",
 			"possibleworks.finance.budget.enforce_cumulative_budget_on_submit",
+			"possibleworks.finance.quotation_comparison_file.attach_to_purchase_order",
 		],
 		"on_cancel": "possibleworks.finance.purchase_indent_status.update_from_purchase_order",
 		"on_update_after_submit": "possibleworks.finance.purchase_indent_status.update_from_purchase_order",
@@ -186,6 +190,15 @@ doc_events = {
 	"Purchase Indent": {
 		"before_insert": "possibleworks.finance.service_naming.set_service_naming_series",
 		"on_submit": "possibleworks.finance.budget.enforce_cumulative_budget_on_submit",
+	},
+	# Local purchases (LPV) are Material Receipts: Purchase Receipt's fields, rejected
+	# stock, discount and totals, and the indent/request they were fetched from.
+	"Stock Entry": {
+		"before_validate": "possibleworks.finance.local_purchase.before_validate",
+		"validate": "possibleworks.finance.local_purchase.validate",
+		"before_submit": "possibleworks.finance.local_purchase.before_submit",
+		"on_submit": "possibleworks.finance.local_purchase.on_submit_or_cancel",
+		"on_cancel": "possibleworks.finance.local_purchase.on_submit_or_cancel",
 	},
 	"Purchase Receipt": {
 		"before_insert": "possibleworks.finance.service_naming.set_service_naming_series",
@@ -231,6 +244,7 @@ override_doctype_class = {
 	"AI Document Processor Supported DocType": "possibleworks.ap_invoice_processing.doctype.ai_document_processor_supported_doctype.ai_document_processor_supported_doctype.AIDocumentProcessorSupportedDocType",
 	"AI Document Extraction Log": "possibleworks.ap_invoice_processing.doctype.ai_document_extraction_log.ai_document_extraction_log.AIDocumentExtractionLog",
 	"AI Document Queue": "possibleworks.ap_invoice_processing.doctype.ai_document_queue.ai_document_queue.AIDocumentQueue",
+	"Notification": "possibleworks.overrides.notification.PossibleWorksNotification",
 }
 
 
