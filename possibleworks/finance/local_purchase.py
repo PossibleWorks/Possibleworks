@@ -374,52 +374,6 @@ def _request_overreceipts(doc):
 
 
 @frappe.whitelist()
-@frappe.validate_and_sanitize_search_inputs
-def get_receivable_purchase_indents(doctype, txt, searchfield, start, page_len, filters):
-	"""Purchase indents with a stock line left to receive, so make_material_receipt_from_indent
-	never answers "Nothing to Receive" for one the picker offered."""
-	from possibleworks.finance.stores_action import search_page
-
-	conditions = {
-		"docstatus": 1,
-		# Indents from before the type was recorded have none
-		"material_request_type": ["in", ["Purchase", ""]],
-		"status": ["not in", list(INDENT_CLOSED_STATUSES)],
-	}
-	if filters.get("company"):
-		conditions["company"] = filters.get("company")
-	indents = frappe.get_list(
-		"Purchase Indent",
-		filters=conditions,
-		order_by="transaction_date desc, creation desc",
-		limit_page_length=0,
-		pluck="name",
-	)
-	if not indents:
-		return []
-
-	indent_item = frappe.qb.DocType("Purchase Indent Item")
-	item = frappe.qb.DocType("Item")
-	lines = (
-		frappe.qb.from_(indent_item)
-		.join(item)
-		.on(indent_item.item_code == item.name)
-		.select(indent_item.name, indent_item.parent, indent_item.stock_qty)
-		.where(indent_item.parent.isin(indents) & (item.is_stock_item == 1))
-		.run()
-	)
-	names = [name for name, _indent, _qty in lines]
-	ordered = _po_ordered_by_indent_row(names) if names else {}
-	received = received_qty_by_indent_row(names) if names else {}
-	receivable = {
-		indent
-		for name, indent, qty in lines
-		if flt(qty) - ordered.get(name, 0.0) - received.get(name, 0.0) > QTY_TOLERANCE
-	}
-	return search_page([name for name in indents if name in receivable], txt, start, page_len)
-
-
-@frappe.whitelist()
 def make_material_receipt_from_indent(source_name, target_doc=None, args=None):
 	"""Purchase Indent -> Stock Entry (Material Receipt): the indent bought locally.
 
