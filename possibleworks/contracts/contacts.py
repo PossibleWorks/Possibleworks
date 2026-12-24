@@ -1,10 +1,7 @@
 # Copyright (c) 2026, Possibleworks and contributors
 # For license information, please see license.txt
 
-"""People on Frappe Contact, in two kinds the patch v1_21 fields mark:
-- a staff user's own signing details: the Contact whose user is them, with the name in pw_signing_name (Frappe's
-  User.on_update rewrites first/last name from the User, so the signing name can't live there);
-- the Contracts address book of outside signers: Contacts with pw_contracts_contact set. Contract Users have no
+"""People on Frappe Contact: the Contracts address book of outside signers: Contacts with pw_contracts_contact set. Contract Users have no
   Contact read beyond their own (DocPerm "All", if_owner), so these are read and written without permissions, and
   only tagged rows ever are: ERPNext customer, supplier and lead contacts are never shown or changed.
 Callers check the Contracts role."""
@@ -37,54 +34,13 @@ def _set_mobile(doc, mobile: str) -> None:
 		doc.append("phone_nos", {"phone": mobile, "is_primary_mobile_no": 1})
 
 
-# ---- Signing details (a staff user's own Contact) ----
-
-def _own_contact(user: str) -> str | None:
-	"""Theirs by link, else the unlinked Contact with their email (Contact.set_user would link it on its next save)."""
-	email = frappe.db.get_value("User", user, "email") or user
-	return frappe.db.get_value(CONTACT, {"user": user}, "name") or frappe.db.get_value(
-		CONTACT, {"email_id": email, "user": ["is", "not set"]}, "name")
-
-
-def _signing_row(user: str):
-	name = _own_contact(user)
-	return name and frappe.db.get_value(CONTACT, name, ["pw_signing_name", "full_name", "designation", "mobile_no"],
-		as_dict=True)
-
-
-def get_signing_details(user: str) -> dict:
-	"""The saved details, or the User's name to start from."""
-	if row := _signing_row(user):
-		return {"full_name": row.pw_signing_name or row.full_name or "", "title": row.designation or "",
-			"mobile": row.mobile_no or ""}
-	return {"full_name": get_fullname(user), "title": "", "mobile": ""}
-
-
-def save_signing_details(user: str, full_name, title, mobile) -> dict:
-	full_name, title, mobile = _clean(full_name), _clean(title), _clean(mobile)
-	if not full_name:
-		frappe.throw(_("Enter your name."))
-	_require_mobile(mobile)
-	name = _own_contact(user)
-	if name:
-		doc = frappe.get_doc(CONTACT, name)
-	else:
-		doc = frappe.get_doc({"doctype": CONTACT, "first_name": frappe.db.get_value("User", user, "first_name") or full_name})
-		doc.add_email(frappe.db.get_value("User", user, "email") or user, is_primary=1)
-	doc.update({"user": user, "pw_signing_name": full_name, "designation": title})
-	_set_mobile(doc, mobile)
-	doc.save(ignore_permissions=True)  # the user's own Contact; Contract Users need no Contact write right
-	return get_signing_details(user)
-
+# ---- Staff signers ----
 
 def staff_prefill(user: str) -> dict:
-	"""Signing name and (E.164) mobile from the user's signing details, for their signer rows."""
-	row = _signing_row(user)
-	if not row:
-		return {}
-	out = {"full_name": row.pw_signing_name or row.full_name,
-		"mobile": row.mobile_no if E164.match(row.mobile_no or "") else None}
-	return {k: v for k, v in out.items() if v}
+	"""A staff signer row's name: their user name. Their mobile comes from their PossibleWorks profile, which the
+	broker fills in (Frappe does not hold it)."""
+	name = get_fullname(user)
+	return {"full_name": name} if name else {}
 
 
 # ---- The shared address book ----

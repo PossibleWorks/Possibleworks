@@ -498,23 +498,6 @@ def space_access_report() -> list[dict]:
 
 @frappe.whitelist()
 @broker_notify
-def get_my_signing_details() -> dict:
-	require_enabled()
-	require_contracts_role()
-	return contacts.get_signing_details(frappe.session.user)
-
-
-@frappe.whitelist(methods=["POST"])
-@fresh_reads
-@broker_notify
-def save_my_signing_details(full_name: str, title: str | None = None, mobile: str | None = None) -> dict:
-	require_enabled()
-	require_contracts_role()
-	return contacts.save_signing_details(frappe.session.user, full_name, title, mobile)
-
-
-@frappe.whitelist()
-@broker_notify
 def search_contacts(q: str | None = None) -> list[dict]:
 	require_enabled()
 	require_contracts_role()
