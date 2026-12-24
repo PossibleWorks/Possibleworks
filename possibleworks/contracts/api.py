@@ -90,11 +90,22 @@ def list_spaces(space_for: str | None = None) -> list[dict]:
 		limit_page_length=0,
 	)
 	levels = space_access_many(rows, frappe.session.user)
+	counts = _space_counts(rows)
 	return [
 		{"name": r.name, "space_name": r.space_name, "parent": r.parent_contract_space,
-			"space_for": r.space_for, "my_access": levels[r.name]}
+			"space_for": r.space_for, "my_access": levels[r.name], "count": counts[r.name]}
 		for r in rows
 	]
+
+
+def _space_counts(rows) -> dict[str, int]:
+	"""How many contracts (or templates) the user can open in each space, its sub-spaces included."""
+	direct: dict[str, int] = {}
+	for space_for in {r.space_for for r in rows}:
+		grouped = frappe.get_list(CONTRACT if space_for == "Contracts" else TEMPLATE,
+			fields=["space", {"COUNT": "*", "as": "total"}], group_by="space", limit_page_length=0)
+		direct.update({g.space: g.total for g in grouped})
+	return {r.name: sum(direct.get(s.name, 0) for s in rows if r.lft <= s.lft and s.rgt <= r.rgt) for r in rows}
 
 
 @frappe.whitelist()
@@ -103,9 +114,14 @@ def get_space(name: str) -> dict:
 	require_enabled()
 	doc = frappe.get_doc(SPACE, name)
 	doc.check_permission("read")
+	# Members of the spaces above reach this one too; only the ones above that the user can open are named.
+	above = frappe.get_list(SPACE, filters={"lft": ["<", doc.lft], "rgt": [">", doc.rgt]},
+		fields=["name", "space_name"], order_by="lft asc", limit_page_length=0)
 	return {
 		"name": doc.name, "space_name": doc.space_name, "parent": doc.parent_contract_space,
 		"space_for": doc.space_for, "members": [{"user": m.user, "access": m.access} for m in doc.members],
+		"inherited": [{"user": m.user, "access": m.access, "space_name": s.space_name}
+			for s in above for m in frappe.get_doc(SPACE, s.name).members],
 	}
 
 
@@ -495,7 +511,7 @@ def list_staff() -> list[dict]:
 	"""Enabled staff, for picking people on a contract; any Contracts user may list them (saves check each person again)."""
 	require_enabled()
 	require_contracts_role()
-	return [{"user": p["user"], "full_name": p["full_name"]} for p in people.list_people()]
+	return [{"user": p["user"], "full_name": p["full_name"], "has_role": bool(p["contract_role"])} for p in people.list_people()]
 
 
 @frappe.whitelist()
