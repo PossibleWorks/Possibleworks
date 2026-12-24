@@ -27,7 +27,7 @@ import frappe
 from frappe import _
 from frappe.model.mapper import get_mapped_doc
 from frappe.query_builder.functions import Sum
-from frappe.utils import flt, nowdate, nowtime
+from frappe.utils import cint, flt, nowdate, nowtime
 
 MATERIAL_ISSUE = "Material Issue"
 MATERIAL_RECEIPT = "Material Receipt"
@@ -160,8 +160,8 @@ def _received_stock_qty_by_indent_row(indent_rows):
 	return received
 
 
-def _pending_indent_stock_qty(material_request_item):
-	"""What indents have claimed on a request row but not yet received, in stock UOM.
+def _pending_indent_stock_qty_by_request_row(request_rows):
+	"""What indents have claimed on each request row but not yet received, in stock UOM.
 
 	An indent is a claim on the shortage only until its goods arrive. Once they are in
 	the store they are stock this request is owed, so they stop counting against it --
@@ -172,18 +172,20 @@ def _pending_indent_stock_qty(material_request_item):
 	indent_item = frappe.qb.DocType("Purchase Indent Item")
 	rows = (
 		frappe.qb.from_(indent_item)
-		.select(indent_item.name, indent_item.stock_qty)
-		.where(
-			(indent_item.material_request_item == material_request_item)
-			& (indent_item.docstatus < 2)
-		)
+		.select(indent_item.name, indent_item.material_request_item, indent_item.stock_qty)
+		.where(indent_item.material_request_item.isin(request_rows) & (indent_item.docstatus < 2))
 		.run()
 	)
-	if not rows:
-		return 0.0
+	received = _received_stock_qty_by_indent_row([name for name, _request_row, _qty in rows])
 
-	received = _received_stock_qty_by_indent_row([name for name, _qty in rows])
-	return sum(max(flt(qty) - flt(received.get(name)), 0.0) for name, qty in rows)
+	pending = {}
+	for name, request_row, qty in rows:
+		pending[request_row] = pending.get(request_row, 0.0) + max(flt(qty) - flt(received.get(name)), 0.0)
+	return pending
+
+
+def _pending_indent_stock_qty(material_request_item):
+	return _pending_indent_stock_qty_by_request_row([material_request_item]).get(material_request_item, 0.0)
 
 
 def _outstanding_stock_qty(row):
@@ -201,6 +203,109 @@ def _outstanding_stock_qty(row):
 	issued = _consumed_stock_qty("Stock Entry Detail", lambda c: c.transfer_qty, row.name)
 	pending_indent = _pending_indent_stock_qty(row.name)
 	return max(flt(row.stock_qty) - issued - pending_indent, 0.0)
+
+
+def _stock_lines_by_request(filters):
+	"""Stock item lines of the submitted requests the user may see, newest request first.
+
+	Each line carries `outstanding` and `available`, the figures `_outstanding_stock_qty` and
+	`_available_stock_qty` give for one row, read here for all rows at once so a picker does
+	not run several queries per line.
+	"""
+	requests = frappe.get_list(
+		"Material Request",
+		filters={"docstatus": 1, "status": ["not in", ["Stopped", "Cancelled"]], **filters},
+		order_by="transaction_date desc, creation desc",
+		limit_page_length=0,
+		pluck="name",
+	)
+	if not requests:
+		return {}
+
+	request_item = frappe.qb.DocType("Material Request Item")
+	item = frappe.qb.DocType("Item")
+	lines = (
+		frappe.qb.from_(request_item)
+		.join(item)
+		.on(request_item.item_code == item.name)
+		.select(
+			request_item.name,
+			request_item.parent,
+			request_item.item_code,
+			request_item.warehouse,
+			request_item.stock_qty,
+		)
+		.where(request_item.parent.isin(requests) & (item.is_stock_item == 1))
+		.run(as_dict=True)
+	)
+	if not lines:
+		return {}
+	names = [line.name for line in lines]
+
+	entry_item = frappe.qb.DocType("Stock Entry Detail")
+	issued = dict(
+		frappe.qb.from_(entry_item)
+		.select(entry_item.material_request_item, Sum(entry_item.transfer_qty))
+		.where(entry_item.material_request_item.isin(names) & (entry_item.docstatus == 1))
+		.groupby(entry_item.material_request_item)
+		.run()
+	)
+	pending_indent = _pending_indent_stock_qty_by_request_row(names)
+
+	bin_ = frappe.qb.DocType("Bin")
+	stock = {
+		(item_code, warehouse): flt(qty)
+		for item_code, warehouse, qty in frappe.qb.from_(bin_)
+		.select(bin_.item_code, bin_.warehouse, bin_.actual_qty)
+		.where(bin_.item_code.isin(list({line.item_code for line in lines})))
+		.run()
+	}
+
+	by_request = {name: [] for name in requests}
+	for line in lines:
+		line.outstanding = max(
+			flt(line.stock_qty) - flt(issued.get(line.name)) - flt(pending_indent.get(line.name)), 0.0
+		)
+		line.available = stock.get((line.item_code, line.warehouse), 0.0)
+		by_request[line.parent].append(line)
+	return by_request
+
+
+def search_page(names, txt, start, page_len):
+	"""One page of a search method's results, matched on the document name."""
+	txt = (txt or "").lower()
+	matches = [name for name in names if txt in name.lower()]
+	return [{"name": name} for name in matches[cint(start) : cint(start) + cint(page_len)]]
+
+
+@frappe.whitelist()
+@frappe.validate_and_sanitize_search_inputs
+def get_issuable_material_requests(doctype, txt, searchfield, start, page_len, filters):
+	"""Requests with at least one line that stock can cover now, so `make_material_issue`
+	never answers "No Stock to Issue" for one the picker offered."""
+	requests = _stock_lines_by_request({"company": filters.get("company")} if filters.get("company") else {})
+	issuable = [
+		name
+		for name, lines in requests.items()
+		if any(min(line.available, line.outstanding) > 0 for line in lines)
+	]
+	return search_page(issuable, txt, start, page_len)
+
+
+@frappe.whitelist()
+@frappe.validate_and_sanitize_search_inputs
+def get_receivable_material_requests(doctype, txt, searchfield, start, page_len, filters):
+	"""Purchase requests with a shortage left to receive, so `make_material_receipt` never
+	answers "Nothing to Receive" for one the picker offered."""
+	conditions = {"material_request_type": "Purchase"}
+	if filters.get("company"):
+		conditions["company"] = filters.get("company")
+	receivable = [
+		name
+		for name, lines in _stock_lines_by_request(conditions).items()
+		if any(line.outstanding - line.available > 0 for line in lines)
+	]
+	return search_page(receivable, txt, start, page_len)
 
 
 @frappe.whitelist()
@@ -397,6 +502,9 @@ def make_material_receipt(source_name, target_doc=None, args=None):
 		return max(outstanding - available, 0.0) / factor
 
 	def select_item(source_row):
+		# Services cannot be taken into stock; Stock Entry refuses the whole receipt over one.
+		if not frappe.get_cached_value("Item", source_row.item_code, "is_stock_item"):
+			return False
 		if receipt_qty(source_row) <= 0:
 			return False
 		return source_row.name in filtered_children if filtered_children else True
