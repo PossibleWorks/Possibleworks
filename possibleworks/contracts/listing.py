@@ -8,7 +8,7 @@ import re
 
 import frappe
 from frappe import _
-from frappe.utils import cint, get_fullname, getdate
+from frappe.utils import add_days, cint, get_fullname, get_year_start, getdate, today
 
 from possibleworks.contracts.access import (
 	ACTIVITY,
@@ -46,6 +46,7 @@ ROW_KEYS = ["name", "title", "status", "space", "owner", "modified", "sent_on", 
 MAX_PAGE_SIZE = 100
 MAX_VALUE = 140
 RECENT = 8
+EXPIRING_WITHIN_DAYS = 7
 
 
 # ---- Input checks ----
@@ -301,6 +302,17 @@ def _my_tasks(user: str) -> list[dict]:
 	return [{**t, "title": titles[t.possibleworks_contract].title} for t in tasks if t.possibleworks_contract in titles]
 
 
+def _expiring(user: str) -> list[dict]:
+	"""Out for signature with the signing deadline within a week, soonest first."""
+	return frappe.get_list(CONTRACT, filters={"status": "Sent", "expires_on": ["between", [today(), add_days(today(), EXPIRING_WITHIN_DAYS)]]},
+		user=user, fields=["name", "title", "status", "sent_on", "expires_on"], order_by="expires_on asc", limit_page_length=0)
+
+
+def _completed_this_year(user: str) -> int:
+	return frappe.get_list(CONTRACT, fields=[{"COUNT": "*", "as": "total"}], user=user,
+		filters={"status": "Completed", "completed_on": [">=", get_year_start(today())]})[0].total
+
+
 def _recent(user: str) -> list[dict]:
 	"""The contracts the user last opened (their own Viewed entries), still readable, latest first."""
 	viewed = frappe.get_all(ACTIVITY, filters={"user": user, "action": "Viewed", "participant": ["is", "not set"]},
@@ -312,12 +324,13 @@ def _recent(user: str) -> list[dict]:
 
 
 def home_summary(user: str) -> dict:
-	"""{to_sign, my_tasks, counts, recent}: counts per status over the contracts the user can open."""
+	"""{to_sign, my_tasks, expiring, completed_this_year, counts, recent}: counts per status over the contracts the user can open."""
 	with cached_space_reads():
 		return _home_summary(user)
 
 
 def _home_summary(user: str) -> dict:
 	counts = frappe.get_list(CONTRACT, fields=["status", {"COUNT": "*", "as": "count"}], group_by="status", user=user)
-	return {"to_sign": _to_sign(user), "my_tasks": _my_tasks(user), "counts": {r.status: r.count for r in counts},
+	return {"to_sign": _to_sign(user), "my_tasks": _my_tasks(user), "expiring": _expiring(user),
+		"completed_this_year": _completed_this_year(user), "counts": {r.status: r.count for r in counts},
 		"recent": _recent(user)}
