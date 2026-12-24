@@ -186,6 +186,15 @@ def save_template(doc: dict | str) -> str:
 @broker_notify
 def delete_template(name: str) -> None:
 	require_enabled()
+	doc = frappe.get_doc(TEMPLATE, name)
+	doc.check_permission("delete")  # before the count, so only someone who may delete learns it
+	used = frappe.db.count(CONTRACT, {"template": name})
+	if used:  # Frappe refuses this too (linked records), in words that mean little to a user
+		frappe.throw(
+			frappe._("“{0}” can't be deleted because 1 contract was made from it.").format(doc.title)
+			if used == 1
+			else frappe._("“{0}” can't be deleted because {1} contracts were made from it.").format(doc.title, used)
+		)
 	frappe.delete_doc(TEMPLATE, name)
 
 
