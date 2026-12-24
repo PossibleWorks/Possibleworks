@@ -29,3 +29,6 @@ possibleworks.patches.v1_16.enable_leave_attendance_overlap_block
 possibleworks.patches.v1_17.move_rfq_link_validity_to_suppliers
 possibleworks.patches.v1_18.add_rfq_supplier_contact_number
 possibleworks.patches.v1_19.create_receipt_approvers_field
+possibleworks.patches.v1_21.greet_notification_recipient_individually
+possibleworks.patches.v1_22.add_remarks_fields
+possibleworks.patches.v1_23.create_local_purchase_fields
