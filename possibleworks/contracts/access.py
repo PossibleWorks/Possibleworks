@@ -1,0 +1,107 @@
+# Copyright (c) 2026, Possibleworks and contributors
+# For license information, please see license.txt
+"""Single home for Contracts access rules (space level now; contract/field level later)."""
+
+import frappe
+
+SPACE_RANK = {"View": 1, "Manage contracts": 2, "Link": 3, "Manage space": 4}
+ADMIN_ROLES = {"Contract Admin"}
+MEMBER = "Contract Space Member"
+SPACE = "Contract Space"
+
+
+def is_contract_admin(user: str) -> bool:
+	return user == "Administrator" or bool(ADMIN_ROLES & set(frappe.get_roles(user)))
+
+
+def _grants(user: str) -> list[tuple[int, int, str]]:
+	"""(lft, rgt, access) of every space the user is a direct member of."""
+	return frappe.db.sql(
+		f"""select s.lft, s.rgt, m.access from `tab{MEMBER}` m
+		join `tab{SPACE}` s on s.name = m.parent
+		where m.parenttype = %s and m.user = %s""",
+		(SPACE, user),
+	)
+
+
+def _level(lft: int, rgt: int, grants) -> str | None:
+	levels = [a for gl, gr, a in grants if gl <= lft and rgt <= gr and a in SPACE_RANK]
+	return max(levels, key=SPACE_RANK.__getitem__, default=None)
+
+
+def space_access(space: str, user: str) -> str | None:
+	"""Highest level granted on this space or any ancestor, or None."""
+	if is_contract_admin(user):
+		return "Manage space"
+	lft, rgt = frappe.db.get_value(SPACE, space, ["lft", "rgt"]) or (None, None)
+	if lft is None:
+		return None
+	return _level(lft, rgt, _grants(user))
+
+
+def space_access_many(rows, user: str) -> dict[str, str | None]:
+	"""space_access for many rows carrying name/lft/rgt, with a single grants query."""
+	if is_contract_admin(user):
+		return {r.name: "Manage space" for r in rows}
+	grants = _grants(user)
+	return {r.name: _level(r.lft, r.rgt, grants) for r in rows}
+
+
+def require_contract_admin(user: str | None = None) -> None:
+	if not is_contract_admin(user or frappe.session.user):
+		frappe.throw(frappe._("Only a Contract Admin can do this."), frappe.PermissionError)
+
+
+def can_create_contracts(user: str) -> bool:
+	"""Admins, or Contract Users with Manage contracts (or higher) on some Contracts space."""
+	if is_contract_admin(user):
+		return True
+	if "Contract User" not in frappe.get_roles(user):
+		return False
+	levels = tuple(a for a, rank in SPACE_RANK.items() if rank >= SPACE_RANK["Manage contracts"])
+	return bool(frappe.db.sql(
+		f"""select 1 from `tab{MEMBER}` m join `tab{SPACE}` s on s.name = m.parent
+		where m.parenttype = %s and m.user = %s and m.access in %s and s.space_for = 'Contracts' limit 1""",
+		(SPACE, user, levels),
+	))
+
+
+def visible_spaces(user: str) -> list[str]:
+	"""Spaces the user is a member of, plus all descendants (one range query per grant)."""
+	spaces: set[str] = set()
+	for lft, rgt, _a in _grants(user):
+		spaces.update(frappe.get_all(SPACE, filters={"lft": [">=", lft], "rgt": ["<=", rgt]}, pluck="name"))
+	return sorted(spaces)
+
+
+def space_has_permission(doc, ptype=None, user=None) -> bool:
+	user = user or frappe.session.user
+	if is_contract_admin(user):
+		return True
+	# A new space is judged by its parent; a top-level space needs an admin role.
+	target = doc.name if not doc.is_new() else doc.get("parent_contract_space")
+	level = space_access(target, user) if target else None
+	needed = "View" if ptype in (None, "read", "select") else "Manage space"
+	return bool(level) and SPACE_RANK[level] >= SPACE_RANK[needed]
+
+
+def check_space_move(doc, user=None) -> None:
+	"""Re-parenting an existing space needs Manage space on the new parent; top level needs admin."""
+	user = user or frappe.session.user
+	if doc.is_new() or doc.flags.ignore_permissions or not doc.has_value_changed("parent_contract_space"):
+		return
+	new_parent = doc.parent_contract_space
+	if is_contract_admin(user):
+		return
+	if not new_parent or space_access(new_parent, user) != "Manage space":
+		frappe.throw(frappe._("Not permitted to move this space there."), frappe.PermissionError)
+
+
+def space_query_conditions(user=None) -> str:
+	user = user or frappe.session.user
+	if is_contract_admin(user):
+		return ""
+	names = visible_spaces(user)
+	if not names:
+		return "1=0"
+	return f"`tab{SPACE}`.`name` in ({', '.join(frappe.db.escape(n) for n in names)})"
