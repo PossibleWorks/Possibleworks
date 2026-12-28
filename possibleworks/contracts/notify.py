@@ -23,9 +23,11 @@ def sms(to: str, template: str, **data) -> dict:
 	return {"channel": "sms", "to": to, "template": template, "data": data}
 
 
-def inapp(user: str, template: str, **data) -> dict:
-	"""pw-server matches the in-app recipient by email."""
-	return {"channel": "inapp", "to": _email_of(user), "template": template, "data": data}
+def inapp(user: str, template: str, doc, sender: str | None, **data) -> dict:
+	"""A chat card in the recipient's chat with whoever acted, else with the contract's owner. pw-server matches both
+	by email. The card opens the contract by name."""
+	return {"channel": "inapp", "to": _email_of(user), "from": _email_of(sender or doc.owner), "template": template,
+		"data": {**data, "contract": doc.name}}
 
 
 def contract_url(name: str) -> str | None:
@@ -42,7 +44,7 @@ def contract_data(doc, sender: str | None) -> dict:
 def to_staff(user: str, template: str, doc, sender: str | None, **extra) -> list[dict]:
 	"""A staff user gets an email and an in-app card, both linking to the contract in the app."""
 	data = {**contract_data(doc, sender), "url": contract_url(doc.name), **extra}
-	return [email(_email_of(user), template, **data), inapp(user, template, **data)]
+	return [email(_email_of(user), template, **data), inapp(user, template, doc, sender, **data)]
 
 
 def completed(doc, file_url: str | None) -> list[dict]:
@@ -87,5 +89,5 @@ def sign_request(doc, row, raw_token: str, sender: str | None, message: str | No
 	data = {**contract_data(doc, sender), "message": message or None}
 	items = [{**email(_email_of(row.user) if row.user else row.email, template, **data, url=link), "ack": {"participant": row.name}}]
 	if row.user:
-		items.append(inapp(row.user, template, **data, url=contract_url(doc.name)))
+		items.append(inapp(row.user, template, doc, sender, **data, url=contract_url(doc.name)))
 	return items

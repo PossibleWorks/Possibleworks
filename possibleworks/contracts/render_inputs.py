@@ -50,7 +50,7 @@ def signer_details(doc) -> list[dict]:
 	return [{
 		"label": role(p).label or "", "on_behalf_of": party_name(doc, p.party_key or role(p).party_key),
 		"email": p.email or (p.user and frappe.db.get_value("User", p.user, "email")), "full_name": p.full_name or (p.user and get_fullname(p.user)),
-		"status": p.status, "signed_on": p.signed_on, "method": p.signature_method or "Click",
+		"status": p.status, "signed_on": p.signed_on, "signed_ip": p.signed_ip, "method": p.signature_method or "Click",
 		"signature_url": p.signature_file,
 	} for p in sorted((p for p in doc.participants if cint(p.is_signer)), key=lambda p: cint(p.sign_order))]
 

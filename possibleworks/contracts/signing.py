@@ -224,7 +224,7 @@ def decline(token: str, reason: str, ip: str | None = None) -> dict:
 	row.status, doc.status = "Declined", "Declined"
 	_save(doc, actor)
 	activity.log(doc.name, "Declined", actor, {"reason": reason})
-	return {"ok": True, "status": doc.status, "notify": notify.to_staff(doc.owner, "contract_declined", doc, None,
+	return {"ok": True, "status": doc.status, "notify": notify.to_staff(doc.owner, "contract_declined", doc, row.user,
 		participant_name=who(row), reason=reason)}
 
 

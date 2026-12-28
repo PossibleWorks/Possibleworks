@@ -9,9 +9,11 @@ Pure apart from the system date and number formats: callers pass all data. Clean
 import json
 from decimal import Decimal, InvalidOperation
 from html import escape
+from zoneinfo import ZoneInfo
 
 import frappe
 from bs4 import BeautifulSoup
+from frappe.utils import get_datetime, get_system_timezone
 
 from possibleworks.contracts.sanitize import is_file_url, sanitize  # noqa: F401
 from possibleworks.contracts.types import FieldAcc
@@ -100,10 +102,12 @@ def _text(value) -> str:
 
 
 def _boxes_html(kind: str, heading: str, boxes: list[tuple[str, str]]) -> str:
-	"""(body, foot) pairs as bordered boxes, two a row, as the editor shows them; foot is the grey strip under a box
-	("" for none). Tables, one per row of boxes: wkhtmltopdf and Word have no grid or flexbox."""
+	"""(body, foot) pairs as bordered boxes, two a row, as the editor shows them; foot is the strip under a box ("" for
+	none): grey, or green once signed. Tables, one per row of boxes: wkhtmltopdf and Word have no grid or flexbox."""
 	def cell(html: str | None) -> str:
-		return '<td class="empty"></td>' if html is None else f"<td>{html}</td>"
+		if html is None:
+			return '<td class="empty"></td>'
+		return f'<td class="signed">{html}</td>' if html.startswith(SIGNED_FOOT) else f"<td>{html}</td>"
 
 	def row(cls: str, left: str, right: str | None) -> str:
 		return f'<tr{cls}>{cell(left)}<td class="gap"></td>{cell(right)}</tr>'
@@ -139,10 +143,22 @@ def _parties_html(parties: list[dict]) -> str:
 
 # Method -> (how they will sign, how they signed); the editor's signee cards use the same words.
 SIGNATURE_METHODS = {
-	"Click": ("Signing with a click", "Signed by click"),
-	"Draw": ("Signing with a drawn signature", "Drawn signature"),
+	"Click": ("Signing with a click", "Signed with a click"),
+	"Draw": ("Signing with a drawn signature", "Signed with a drawn signature"),
 	"SMS": ("Signing with an SMS code", "Signed with an SMS code"),
 }
+
+
+SIGNED_FOOT = '<strong class="signed-how">'
+
+
+def _signed_at(value) -> str:
+	"""28 December 2026 at 16:07:35 GMT+5:30 (times are stored in the site's time zone)."""
+	at = get_datetime(value).replace(tzinfo=ZoneInfo(get_system_timezone()))
+	minutes = int(at.utcoffset().total_seconds() // 60)
+	hours, rest = divmod(abs(minutes), 60)
+	zone = f"GMT{'-' if minutes < 0 else '+'}{hours}" + (f":{rest:02d}" if rest else "")
+	return f"{at.day} {at:%B %Y} at {at:%H:%M:%S} {zone}"
 
 
 def _signee_box(number: int, s: dict) -> tuple[str, str]:
@@ -160,8 +176,10 @@ def _signee_box(number: int, s: dict) -> tuple[str, str]:
 		body += _detail("Email", _text(s["email"]))
 	signing, signed = SIGNATURE_METHODS.get(s.get("method") or "", ("", ""))
 	if s.get("signed_on"):
-		foot = " · ".join(filter(None, [f"Signed on {fmt_value(s['signed_on'], 'Date')}", signed]))
-	elif s.get("status") == "Declined":
+		if s.get("signed_ip"):
+			body += _detail("IP address", _text(s["signed_ip"]))
+		return body, f"{SIGNED_FOOT}{signed or 'Signed'}</strong><br>{_signed_at(s['signed_on'])}"
+	if s.get("status") == "Declined":
 		foot = "Declined"
 	else:
 		foot = signing or "Not signed yet"
