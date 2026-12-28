@@ -27,7 +27,7 @@ FIELD = "signed_pdf"
 PAGE = "possibleworks/contracts/templates/contract_pdf.html"
 AUDIT = "possibleworks/contracts/templates/audit_page.html"
 OPTIONS = {"page-size": "A4", "margin-top": "15mm", "margin-bottom": "15mm"}
-SIGNATURE_PAGE = '<h2>Signatures</h2><div data-block="signatures"></div>'  # appended to an uploaded PDF
+SIGNATURE_PAGE = '<div data-block="signatures"></div>'  # appended to an uploaded PDF
 
 
 # The signed copy
@@ -116,7 +116,7 @@ def _readable(name: str, user: str):
 
 
 def _visible_body(doc, user: str) -> str:
-	return render_visible(doc, field_access(doc, Actor(user=user)), signed=True)[1]
+	return render_visible(doc, field_access(doc, Actor(user=user)))[1]
 
 
 def _log_download(doc, user: str, fmt: str) -> None:

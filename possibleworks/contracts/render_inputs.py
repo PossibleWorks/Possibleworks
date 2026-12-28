@@ -24,7 +24,7 @@ def printed_body(doc) -> str | None:
 
 def build_render_inputs(doc, *, as_role: str | None = None, values: dict | None = None, signed: bool = False) -> dict:
 	"""Keyword arguments for render(); `values` defaults to empty (a template has none). `signed` fills the signature
-	block with who signed, when and how (the PDF); otherwise it shows the signing roles only."""
+	block with who signed, when and how (what people see); otherwise it shows the signing roles only."""
 	return {
 		"fields": {f.field_key: {"label": f.label, "fieldtype": f.fieldtype, "options": f.options} for f in doc.fields},
 		"values": values or {},
@@ -47,10 +47,11 @@ def signer_details(doc) -> list[dict]:
 	} for p in sorted((p for p in doc.participants if cint(p.is_signer)), key=lambda p: cint(p.sign_order))]
 
 
-def render_visible(doc, access: dict[str, FieldAcc], signed: bool = False) -> tuple[dict, str]:
-	"""(values, html) for one viewer: only the fields `access` leaves visible, and the text rendered with just those."""
+def render_visible(doc, access: dict[str, FieldAcc]) -> tuple[dict, str]:
+	"""(values, html) for one viewer: only the fields `access` leaves visible, the text rendered with just those, and
+	who signs (or signed) in the signature boxes."""
 	values = {f.field_key: f.value for f in doc.fields if access.get(f.field_key, "hidden") != "hidden"}
-	return values, render(printed_body(doc), **{**build_render_inputs(doc, values=values, signed=signed), "access": access})
+	return values, render(printed_body(doc), **{**build_render_inputs(doc, values=values, signed=True), "access": access})
 
 
 def company_logo_url() -> str | None:

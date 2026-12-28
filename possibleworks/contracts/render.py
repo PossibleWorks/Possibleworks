@@ -95,46 +95,56 @@ def _table_html(rows_json: str | None, options: str | None) -> str:
 	return f"<table><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table>"
 
 
-def _party_phrase(p: dict) -> str:
-	label = str(p.get("label") or p.get("referred_as") or p.get("party_key") or "Party")
-	name = str(p.get("legal_name") or "") or f"[{label}]"  # placeholder in template previews
-	text = f"<strong>{escape(name)}</strong>"
-	if p.get("address"):
-		text += f", {escape(str(p['address']))}"
-	if p.get("registration_no"):
-		text += f", registration no. {escape(str(p['registration_no']))}"
-	referred = str(p.get("referred_as") or "") or f"the {label}"
-	return f'{text} (hereinafter referred to as "{escape(referred)}")'
+def _text(value) -> str:
+	return escape(str(value or "")).replace("\n", "<br>")
+
+
+def _boxes_html(kind: str, heading: str, boxes: list[str]) -> str:
+	"""Bordered boxes, two a row, as the editor shows them. A table: wkhtmltopdf and Word have no grid or flexbox."""
+	if not boxes:
+		return ""
+	cells = [f"<td>{b}</td>" for b in boxes] + ['<td class="empty"></td>'] * (len(boxes) % 2)
+	rows = "".join(f"<tr>{cells[i]}{cells[i + 1]}</tr>" for i in range(0, len(cells), 2))
+	return (f'<p class="contract-boxes-title"><strong>{heading}</strong></p>'
+		f'<table class="contract-boxes {kind}"><tbody>{rows}</tbody></table>')
+
+
+def _party_box(p: dict) -> str:
+	label = p.get("label") or p.get("referred_as") or p.get("party_key") or "Party"
+	person = p.get("party_type") == "Person"
+	details = (
+		("Address" if person else "Company address", p.get("address")),
+		("ID no." if person else "Company ID no.", p.get("registration_no")),
+		("Hereinafter referred to as", p.get("referred_as") or label),
+	)
+	name = p.get("legal_name") or f"[{label}]"  # placeholder in template previews
+	return f"<p><strong>{_text(name)}</strong></p>" + "".join(
+		f'<p><span class="box-label">{k}</span><br>{_text(v) or "-"}</p>' for k, v in details)
 
 
 def _parties_html(parties: list[dict]) -> str:
-	phrases = [_party_phrase(p) for p in parties]
-	if not phrases:
-		return ""
-	joined = phrases[0] if len(phrases) == 1 else ", ".join(phrases[:-1]) + " and " + phrases[-1]
-	verb = "by" if len(phrases) == 1 else "between"
-	return f'<p class="contract-parties">This agreement is made {verb} {joined}.</p>'
+	return _boxes_html("contract-parties", "Parties", [_party_box(p) for p in parties])
 
 
 SIGNATURE_METHODS = {"Click": "Signed by click", "Draw": "Drawn signature", "SMS": "Signed with an SMS code"}
 
 
 def _signatures_html(signers: list[dict]) -> str:
-	cells = []
-	for s in signers:
-		sig = f'<img src="{escape(s["signature_url"])}">' if is_file_url(s.get("signature_url")) else ""
+	boxes = []
+	for n, s in enumerate(signers, 1):
+		sig = f'<p><img src="{escape(s["signature_url"])}"></p>' if is_file_url(s.get("signature_url")) else ""
 		if s.get("signed_on"):
 			state = escape(f"Signed on {fmt_value(s['signed_on'], 'Date')}")
 			if method := SIGNATURE_METHODS.get(s.get("method") or ""):
 				state += f"<br>{escape(method)}"
 		else:
-			state = escape(str(s.get("status") or ""))
-		cells.append(
-			f"<td>{sig}<p><strong>{escape(str(s.get('label') or ''))}</strong></p>"
-			f"<p>{escape(str(s.get('full_name') or ''))}</p><p>{escape(str(s.get('title') or ''))}</p>"
-			f"<p>{state}</p></td>"
-		)
-	return f'<table class="contract-signatures"><tbody><tr>{"".join(cells)}</tr></tbody></table>' if cells else ""
+			state = "Not signed yet" if s.get("status") in ("Pending", "Viewed") else _text(s.get("status"))
+		lines = [f"<strong>{_text(s.get('full_name') or s.get('label'))}</strong>"]
+		if s.get("full_name"):
+			lines += [_text(s.get("label")), _text(s.get("title"))]
+		boxes.append(f'<p><span class="box-label">Signee {n}</span></p>{sig}'
+			+ "".join(f"<p>{line}</p>" for line in [*lines, state] if line))
+	return _boxes_html("contract-signatures", "Signees", boxes)
 
 
 def _toc_html(soup: BeautifulSoup) -> str:

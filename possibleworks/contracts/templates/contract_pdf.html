@@ -27,9 +27,14 @@
 	ul.contract-toc { list-style: none; padding-left: 0; }
 	ul.contract-toc li.toc-h2 { padding-left: 16px; }
 	ul.contract-toc li.toc-h3 { padding-left: 32px; }
-	table.contract-signatures td { border: none; width: 50%; padding: 8px 12px 8px 0; }
-	table.contract-signatures img { max-height: 60px; max-width: 200px; }
-	table.contract-signatures p { margin: 2px 0; }
+	table.contract-boxes { table-layout: fixed; border-collapse: separate; border-spacing: 8px; margin: 0 0 12px; }
+	table.contract-boxes td { width: 50%; padding: 12px 16px; border: 1px solid #bbb; border-radius: 8px; word-wrap: break-word; }
+	table.contract-boxes td.empty { border: none; }
+	table.contract-boxes tr { page-break-inside: avoid; }
+	table.contract-boxes p { margin: 0 0 6px; }
+	table.contract-boxes img { max-height: 60px; max-width: 200px; }
+	.contract-boxes-title { margin: 12px 0 0 8px; }
+	.box-label { color: #666; font-size: 0.9em; }
 	.page-break-before { page-break-before: always; }
 
 	.audit { font-size: 10px; }
