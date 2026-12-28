@@ -9,9 +9,17 @@ Works on any doc with parties / roles / fields / field_access, so contracts reus
 import frappe
 from frappe.utils import cint, get_fullname
 
-from possibleworks.contracts.access import field_access_for
-from possibleworks.contracts.render import render
+from possibleworks.contracts.access import EDITABLE_STATUSES, field_access_for
+from possibleworks.contracts.render import render, with_agreement_blocks
 from possibleworks.contracts.types import PARTY_KEYS, FieldAcc
+
+
+def printed_body(doc) -> str | None:
+	"""The body to print. Until sending (which stores it), missing parties and signatures blocks are filled in here; a
+	contract already sent prints exactly what it was sent with, so its content hash holds. An uploaded PDF has no body."""
+	if doc.get("source_pdf") or (doc.get("status") or "Draft") not in EDITABLE_STATUSES:
+		return doc.body_html
+	return with_agreement_blocks(doc.body_html)
 
 
 def build_render_inputs(doc, *, as_role: str | None = None, values: dict | None = None, signed: bool = False) -> dict:
@@ -42,7 +50,7 @@ def signer_details(doc) -> list[dict]:
 def render_visible(doc, access: dict[str, FieldAcc], signed: bool = False) -> tuple[dict, str]:
 	"""(values, html) for one viewer: only the fields `access` leaves visible, and the text rendered with just those."""
 	values = {f.field_key: f.value for f in doc.fields if access.get(f.field_key, "hidden") != "hidden"}
-	return values, render(doc.body_html, **{**build_render_inputs(doc, values=values, signed=signed), "access": access})
+	return values, render(printed_body(doc), **{**build_render_inputs(doc, values=values, signed=signed), "access": access})
 
 
 def company_logo_url() -> str | None:

@@ -16,7 +16,7 @@ from possibleworks.contracts.access import (CONTRACT, EDITABLE_STATUSES, PARTICI
 from possibleworks.contracts.definition import check_signing_order
 from possibleworks.contracts.participants import E164
 from possibleworks.contracts.render import render
-from possibleworks.contracts.render_inputs import build_render_inputs
+from possibleworks.contracts.render_inputs import build_render_inputs, printed_body
 from possibleworks.contracts.turns import current_turn
 from possibleworks.contracts.types import Actor
 from possibleworks.utils.tokens import new_token
@@ -90,7 +90,7 @@ def _check_sendable(doc) -> list:
 def full_text(doc, signed: bool = False) -> str:
 	"""The whole text with every current value filled and nothing hidden: what is sent, signed and printed
 	(`signed` adds who signed, when and how to the signature block, for the PDF)."""
-	return render(doc.body_html, **build_render_inputs(doc, values={f.field_key: f.value for f in doc.fields}, signed=signed))
+	return render(printed_body(doc), **build_render_inputs(doc, values={f.field_key: f.value for f in doc.fields}, signed=signed))
 
 
 def content_hash(doc) -> str:
@@ -134,6 +134,7 @@ def send_for_signing(name: str, actor: Actor, message: str | None = None) -> dic
 		if row.token_hash:
 			row.replaced_token_hash, row.token_hash = row.token_hash, None
 		row.update(dict.fromkeys(LINK_FIELDS))
+	doc.body_html = printed_body(doc)  # from here on the stored text is the sent text
 	versions.maybe_snapshot(doc, actor.user, "Before send")
 	valid_for = cint(frappe.db.get_value(TEMPLATE, doc.template, "valid_for_days")) if doc.template else 0
 	doc.update({"status": "Sent", "content_hash": content_hash(doc), "sent_on": now_datetime(),

@@ -146,6 +146,22 @@ def _toc_html(soup: BeautifulSoup) -> str:
 	return f'<ul class="contract-toc">{items}</ul>' if items else ""
 
 
+def with_agreement_blocks(html: str | None) -> str:
+	"""The body with the blocks every agreement prints: parties at the top (under a logo that opens the text) and
+	signatures at the end, each added only when the text doesn't place it itself."""
+	soup = _soup(html)
+	new = lambda block: soup.new_tag("div", attrs={"data-block": block})
+	if not soup.find(attrs={"data-block": "parties"}):
+		first = soup.find(True, recursive=False)
+		if first is not None and first.get("data-block") == "logo":
+			first.insert_after(new("parties"))
+		else:
+			soup.insert(0, new("parties"))
+	if not soup.find(attrs={"data-block": "signatures"}):
+		soup.append(new("signatures"))
+	return str(soup)
+
+
 def _fill(tag, fragment: str) -> None:
 	tag.clear()
 	if fragment:

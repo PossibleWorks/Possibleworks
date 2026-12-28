@@ -23,7 +23,7 @@ from possibleworks.contracts.access import (
 )
 from possibleworks.contracts.broker import broker_notify, require_broker
 from possibleworks.contracts.render import render
-from possibleworks.contracts.render_inputs import build_render_inputs, company_logo_url
+from possibleworks.contracts.render_inputs import build_render_inputs, company_logo_url, printed_body
 from possibleworks.contracts.settings import get_settings, require_enabled
 from possibleworks.contracts.templates import save_template as _save_template, template_dict
 from possibleworks.contracts.txn import fresh_reads
@@ -225,7 +225,7 @@ def preview(doctype: Literal["Possibleworks Contract Template", "Possibleworks C
 	doc.check_permission("read")
 	if as_role and as_role not in {r.role_key for r in doc.roles}:
 		frappe.throw(frappe._("Unknown role {0}.").format(as_role))
-	return {"html": render(doc.body_html, **build_render_inputs(doc, as_role=as_role))}
+	return {"html": render(printed_body(doc), **build_render_inputs(doc, as_role=as_role))}
 
 
 @frappe.whitelist(methods=["POST"])
