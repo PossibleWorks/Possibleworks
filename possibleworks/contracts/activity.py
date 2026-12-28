@@ -8,9 +8,9 @@ import re
 
 import frappe
 from frappe import _
-from frappe.utils import get_datetime, getdate, now_datetime
+from frappe.utils import get_datetime, get_fullname, getdate, now_datetime
 
-from possibleworks.contracts.access import ACTIVITY, require_contract_permission
+from possibleworks.contracts.access import ACTIVITY, CONTRACT, PARTICIPANT, require_contract_permission
 from possibleworks.contracts.types import Actor
 
 # Raw tokens, codes and links must never reach the history. A key is dropped when it, or any of its
@@ -75,8 +75,20 @@ def history(contract: str) -> list[dict]:
 
 
 def list_activity(name: str, user: str) -> list[dict]:
-	"""Newest first; the caller needs read on the contract (rows are filtered by the same rule)."""
+	"""Newest first; the caller needs read on the contract (rows are filtered by the same rule). People are named here
+	(actor_name; with_name for a share), because a reader without a Contracts role can't list staff."""
 	require_contract_permission(name, "read", user)
-	return frappe.get_list(ACTIVITY, filters={"possibleworks_contract": name}, user=user,
+	rows = frappe.get_list(ACTIVITY, filters={"possibleworks_contract": name}, user=user,
 		fields=["name", "action", "user", "participant", "occurred_on", "details"],
 		order_by="occurred_on desc, creation desc", limit_page_length=0)
+	people = frappe.get_all(PARTICIPANT, filters={"parent": name, "parenttype": CONTRACT},
+		fields=["name", "full_name", "user", "email"])
+	names = {k: p.full_name for p in people if p.full_name for k in (p.name, p.email) if k}
+	names.update({p.name: get_fullname(p.user) if p.user else p.email for p in people if p.name not in names})
+	name_of = lambda key: names.get(key) or get_fullname(key)
+	for r in rows:
+		# A signer since removed from the contract has no row left to name them.
+		r.actor_name = names.get(r.participant, _("A former signer")) if r.participant else r.user and get_fullname(r.user)
+		shared_with = frappe.parse_json(r.details or "{}").get("with")
+		r.with_name = shared_with and name_of(shared_with)
+	return rows

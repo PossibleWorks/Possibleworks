@@ -99,14 +99,26 @@ def _text(value) -> str:
 	return escape(str(value or "")).replace("\n", "<br>")
 
 
-def _boxes_html(kind: str, heading: str, boxes: list[str]) -> str:
-	"""Bordered boxes, two a row, as the editor shows them. A table: wkhtmltopdf and Word have no grid or flexbox."""
-	if not boxes:
-		return ""
-	cells = [f"<td>{b}</td>" for b in boxes] + ['<td class="empty"></td>'] * (len(boxes) % 2)
-	rows = "".join(f"<tr>{cells[i]}{cells[i + 1]}</tr>" for i in range(0, len(cells), 2))
-	return (f'<p class="contract-boxes-title"><strong>{heading}</strong></p>'
-		f'<table class="contract-boxes {kind}"><tbody>{rows}</tbody></table>')
+def _boxes_html(kind: str, heading: str, boxes: list[tuple[str, str]]) -> str:
+	"""(body, foot) pairs as bordered boxes, two a row, as the editor shows them; foot is the grey strip under a box
+	("" for none). Tables, one per row of boxes: wkhtmltopdf and Word have no grid or flexbox."""
+	def cell(html: str | None) -> str:
+		return '<td class="empty"></td>' if html is None else f"<td>{html}</td>"
+
+	def row(cls: str, left: str, right: str | None) -> str:
+		return f'<tr{cls}>{cell(left)}<td class="gap"></td>{cell(right)}</tr>'
+
+	tables = ""
+	for i in range(0, len(boxes), 2):
+		(left, left_foot), (right, right_foot) = boxes[i], boxes[i + 1] if i + 1 < len(boxes) else (None, None)
+		foot = row(' class="foot"', left_foot, right_foot) if left_foot or right_foot else ""
+		tables += (f'<table class="contract-boxes {kind}{" with-foot" if foot else ""}"><tbody>'
+			f'{row("", left, right)}{foot}</tbody></table>')
+	return f'<p class="contract-boxes-title"><strong>{heading}</strong></p>{tables}' if tables else ""
+
+
+def _detail(label: str, html: str) -> str:
+	return f'<p><span class="box-label">{label}</span><br>{html or "-"}</p>'
 
 
 def _party_box(p: dict) -> str:
@@ -118,33 +130,46 @@ def _party_box(p: dict) -> str:
 		("Hereinafter referred to as", p.get("referred_as") or label),
 	)
 	name = p.get("legal_name") or f"[{label}]"  # placeholder in template previews
-	return f"<p><strong>{_text(name)}</strong></p>" + "".join(
-		f'<p><span class="box-label">{k}</span><br>{_text(v) or "-"}</p>' for k, v in details)
+	return f"<p><strong>{_text(name)}</strong></p>" + "".join(_detail(k, _text(v)) for k, v in details)
 
 
 def _parties_html(parties: list[dict]) -> str:
-	return _boxes_html("contract-parties", "Parties", [_party_box(p) for p in parties])
+	return _boxes_html("contract-parties", "Parties", [(_party_box(p), "") for p in parties])
 
 
-SIGNATURE_METHODS = {"Click": "Signed by click", "Draw": "Drawn signature", "SMS": "Signed with an SMS code"}
+# Method -> (how they will sign, how they signed); the editor's signee cards use the same words.
+SIGNATURE_METHODS = {
+	"Click": ("Signing with a click", "Signed by click"),
+	"Draw": ("Signing with a drawn signature", "Drawn signature"),
+	"SMS": ("Signing with an SMS code", "Signed with an SMS code"),
+}
+
+
+def _signee_box(number: int, s: dict) -> tuple[str, str]:
+	name, label = str(s.get("full_name") or ""), str(s.get("label") or "")
+	shown = name or label
+	# The initials are drawn by CSS from the attribute, so Word (no ::before) doesn't print stray letters.
+	initials = escape("".join(w[0] for w in shown.split()[:2]).upper())
+	body = f'<p><span class="signee-tag">Signee {number}</span></p>'
+	if is_file_url(s.get("signature_url")):
+		body += f'<p><img src="{escape(s["signature_url"])}"></p>'
+	body += _detail("Full name" if name else "Role",
+		f'<span class="signee-initials" data-initials="{initials}"></span>{_text(shown)}')
+	body += _detail("On behalf of", _text(s.get("on_behalf_of") or label))
+	if s.get("email"):
+		body += _detail("Email", _text(s["email"]))
+	signing, signed = SIGNATURE_METHODS.get(s.get("method") or "", ("", ""))
+	if s.get("signed_on"):
+		foot = " · ".join(filter(None, [f"Signed on {fmt_value(s['signed_on'], 'Date')}", signed]))
+	elif s.get("status") == "Declined":
+		foot = "Declined"
+	else:
+		foot = signing or "Not signed yet"
+	return body, escape(foot)
 
 
 def _signatures_html(signers: list[dict]) -> str:
-	boxes = []
-	for n, s in enumerate(signers, 1):
-		sig = f'<p><img src="{escape(s["signature_url"])}"></p>' if is_file_url(s.get("signature_url")) else ""
-		if s.get("signed_on"):
-			state = escape(f"Signed on {fmt_value(s['signed_on'], 'Date')}")
-			if method := SIGNATURE_METHODS.get(s.get("method") or ""):
-				state += f"<br>{escape(method)}"
-		else:
-			state = "Not signed yet" if s.get("status") in ("Pending", "Viewed") else _text(s.get("status"))
-		lines = [f"<strong>{_text(s.get('full_name') or s.get('label'))}</strong>"]
-		if s.get("full_name"):
-			lines += [_text(s.get("label")), _text(s.get("title"))]
-		boxes.append(f'<p><span class="box-label">Signee {n}</span></p>{sig}'
-			+ "".join(f"<p>{line}</p>" for line in [*lines, state] if line))
-	return _boxes_html("contract-signatures", "Signees", boxes)
+	return _boxes_html("contract-signatures", "Signees", [_signee_box(n, s) for n, s in enumerate(signers, 1)])
 
 
 def _toc_html(soup: BeautifulSoup) -> str:

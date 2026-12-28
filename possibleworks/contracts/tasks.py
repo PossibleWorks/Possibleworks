@@ -9,7 +9,7 @@ from typing import Literal
 
 import frappe
 from frappe import _
-from frappe.utils import cint
+from frappe.utils import cint, get_fullname
 
 from possibleworks.contracts import activity, notify, sharing, status
 from possibleworks.contracts.access import CONTRACT, TASK, contract_access, require_contract_permission
@@ -110,5 +110,6 @@ def decide_task(task: str, decision: Decision, comment: str | None = None, *, ac
 def list_tasks(name: str, user: str) -> list[dict]:
 	"""Oldest first; needs read on the contract (rows are filtered by the same rule)."""
 	require_contract_permission(name, "read", user)
-	return frappe.get_list(TASK, filters={"possibleworks_contract": name}, user=user, fields=LIST_FIELDS,
+	rows = frappe.get_list(TASK, filters={"possibleworks_contract": name}, user=user, fields=LIST_FIELDS,
 		order_by="creation asc", limit_page_length=0)
+	return [frappe._dict(r, assignee_name=get_fullname(r.assignee)) for r in rows]

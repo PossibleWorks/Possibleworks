@@ -74,9 +74,9 @@ def get_contract(name: str, user: str) -> dict:
 		"participants": _participants(doc),
 		"fields": _fields(doc, visible),
 		"field_values": values,
-		# Numbers as the letter prints them, for read-only display; field_values stays the stored text.
+		# Numbers and dates as the letter prints them, for read-only display; field_values stays the stored text.
 		"field_display": {f.field_key: fmt_value(values[f.field_key], f.fieldtype) for f in doc.fields
-			if f.fieldtype == "Number" and values.get(f.field_key) not in (None, "")},
+			if f.fieldtype in ("Number", "Date") and values.get(f.field_key) not in (None, "")},
 		"links": _links(doc, user),
 		"default_message": default_message(doc),  # pre-fills the send form
 		"has_signed_copy": bool(doc.signed_pdf),
