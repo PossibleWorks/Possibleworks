@@ -18,7 +18,7 @@ TAGS = [
 PLAIN_ATTRS = {"data-field", "data-if", "data-op", "data-value", "data-block", "data-table-field", "style", "colspan", "rowspan"}
 # Layout choices, each kept only on its own element and only with these values (the shared CSS reads them).
 LAYOUT_VALUES = {
-	"data-size": {"small", "medium", "large"},
+	"data-size": {"small", "medium", "large", *map(str, range(40, 401))},  # a number: the logo's width in px
 	"data-width": {"25", "50", "75", "100"},
 	"data-align": {"left", "center", "right"},
 }

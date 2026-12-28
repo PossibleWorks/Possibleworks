@@ -33,6 +33,14 @@ def _participants(doc) -> list[dict]:
 		for row in _rows(doc.participants, PARTICIPANT_KEYS)]
 
 
+def _fields(doc, visible) -> list[dict]:
+	"""The fields the caller can see; filled_by is the signing role that fills one (None: the contract's editors do)."""
+	signers = {r.role_key for r in doc.roles if r.is_signer}
+	fills = {a.field_key: a.role_key for a in doc.field_access if a.access == "Write" and a.role_key in signers}
+	return [{**row, "filled_by": fills.get(row["field_key"])}
+		for row in _rows([f for f in doc.fields if f.field_key in visible], FIELD_KEYS)]
+
+
 def _links(doc, user: str) -> list[dict]:
 	"""Titles only for linked contracts the caller can read (one permission-filtered query); the number otherwise."""
 	names = [r.linked_contract for r in doc.links]
@@ -64,7 +72,7 @@ def get_contract(name: str, user: str) -> dict:
 		"parties": _rows(doc.parties, PARTY_KEYS),
 		"roles": _rows(doc.roles, ROLE_KEYS),
 		"participants": _participants(doc),
-		"fields": _rows([f for f in doc.fields if f.field_key in visible], FIELD_KEYS),
+		"fields": _fields(doc, visible),
 		"field_values": values,
 		# Numbers as the letter prints them, for read-only display; field_values stays the stored text.
 		"field_display": {f.field_key: fmt_value(values[f.field_key], f.fieldtype) for f in doc.fields

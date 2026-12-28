@@ -23,7 +23,7 @@ from possibleworks.contracts.access import (
 )
 from possibleworks.contracts.broker import broker_notify, require_broker
 from possibleworks.contracts.render import render
-from possibleworks.contracts.render_inputs import build_render_inputs
+from possibleworks.contracts.render_inputs import build_render_inputs, company_logo_url
 from possibleworks.contracts.settings import get_settings, require_enabled
 from possibleworks.contracts.templates import save_template as _save_template, template_dict
 from possibleworks.contracts.txn import fresh_reads
@@ -75,6 +75,7 @@ def get_contracts_config() -> dict:
 		"can_create": enabled and can_create_contracts(user),
 		# Without a role a user only opens contracts shared with them (e.g. an approver), not templates.
 		"has_role": enabled and has_contracts_role(user),
+		"logo_url": company_logo_url() if enabled else None,  # shown in the editor's logo box
 	}
 
 

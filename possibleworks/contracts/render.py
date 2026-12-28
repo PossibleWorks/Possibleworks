@@ -198,7 +198,10 @@ def render(
 		elif block == "signatures":
 			_fill(tag, _signatures_html(signers))
 		elif block == "logo" and is_file_url(logo_url):
-			_fill(tag, f'<img src="{escape(logo_url)}">')
+			size = tag.get("data-size") or ""
+			# Overrides the max-height the layout CSS gives the named sizes.
+			width = f' style="width: {size}px; max-height: none"' if size.isdecimal() else ""
+			_fill(tag, f'<img src="{escape(logo_url)}"{width}>')
 		elif block == "toc":
 			_fill(tag, _toc_html(soup))
 		elif block == "page-break":
