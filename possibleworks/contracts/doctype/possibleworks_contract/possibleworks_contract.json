@@ -21,6 +21,7 @@
   "links",
   "details_section",
   "private_note",
+  "sign_message",
   "reminder_every_days",
   "sent_on",
   "expires_on",
@@ -138,6 +139,14 @@
    "label": "Private Note"
   },
   {
+   "description": "Sent to every signer with their link",
+   "fieldname": "sign_message",
+   "fieldtype": "Small Text",
+   "label": "Message to Signers",
+   "no_copy": 1,
+   "read_only": 1
+  },
+  {
    "fieldname": "reminder_every_days",
    "fieldtype": "Int",
    "label": "Reminder Every Days",
@@ -194,7 +203,7 @@
  "module": "Contracts",
  "name": "Possibleworks Contract",
  "owner": "Administrator",
- "modified": "2026-12-22 23:00:00.000000",
+ "modified": "2026-12-28 16:00:00.000000",
  "modified_by": "Administrator",
  "sort_field": "creation",
  "sort_order": "DESC",

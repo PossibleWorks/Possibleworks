@@ -30,7 +30,10 @@ LINK_FIELDS = ("token_expires_on", "link_sent_on", "last_reminded_on")
 
 
 def default_message(doc) -> str | None:
-	"""The template's default message to signers (a contract keeps no message of its own)."""
+	"""What signers are told: the message this contract was last sent with, else the template's. Later turns, resent
+	links and the send form all read it here, so every signer gets the same words."""
+	if doc.get("sign_message"):
+		return doc.sign_message
 	return frappe.db.get_value(TEMPLATE, doc.template, "default_message") if doc.template else None
 
 
@@ -140,7 +143,7 @@ def send_for_signing(name: str, actor: Actor, message: str | None = None) -> dic
 	doc.update({"status": "Sent", "content_hash": content_hash(doc), "sent_on": now_datetime(),
 		"expires_on": add_days(today(), valid_for or DEFAULT_VALID_FOR_DAYS)})
 	turn = current_turn(doc)
-	message = (message or "").strip() or default_message(doc)
+	message = doc.sign_message = (message or "").strip() or default_message(doc)
 	items = [item for row in turn for item in issue_link(doc, row, actor, message)]
 	_save(doc, actor)
 	activity.log(name, "Sent", actor, {"to": [who(row) for row in turn]})
