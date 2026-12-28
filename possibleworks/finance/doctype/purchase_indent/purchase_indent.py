@@ -6,6 +6,7 @@ from frappe import _
 from frappe.model.document import Document
 from frappe.model.mapper import get_mapped_doc
 from frappe.query_builder import Order
+from frappe.query_builder.functions import Sum
 from frappe.utils import cint, flt, formatdate, get_link_to_form, getdate, nowdate
 
 from erpnext.stock.doctype.item.item import get_item_defaults, get_uom_conv_factor
@@ -49,10 +50,60 @@ class PurchaseIndent(Document):
 		self.set_total()
 		self.set_status()
 
+	def before_submit(self):
+		self.validate_not_already_indented()
+
 	def on_cancel(self):
 		# `validate` does not run on cancel, and `on_cancel` fires after the row has
 		# already been written, so this has to go straight to the column.
 		self.db_set("status", "Cancelled")
+
+	def validate_not_already_indented(self):
+		"""Refuse to submit request lines another submitted indent already covers.
+
+		The picker and the mapper already leave those lines out; this is the authority
+		for everything else -- two drafts raised before either was submitted, a stale
+		form, a direct API call. Quantities are compared in stock UOM, per request line,
+		so indenting the balance of a part-indented line still works.
+		"""
+		claimed = {}
+		for row in self.items:
+			if row.material_request_item:
+				claimed[row.material_request_item] = claimed.get(row.material_request_item, 0.0) + flt(
+					row.stock_qty
+				)
+		if not claimed:
+			return
+
+		open_qty = open_request_line_qty(list(claimed), exclude_indent=self.name)
+		problems = []
+		for row in self.items:
+			line = row.material_request_item
+			if not line or line not in claimed:
+				continue
+			available = open_qty.get(line, 0.0)
+			if claimed[line] > available + QTY_TOLERANCE:
+				problems.append(
+					_("Row #{0}: {1} from {2} - only {3} is left to indent; {4} is already on {5}.").format(
+						row.idx,
+						row.item_code,
+						get_link_to_form("Material Request", row.material_request),
+						_fmt_qty(available, row.conversion_factor),
+						_fmt_qty(submitted_indent_qty([line], exclude_indent=self.name).get(line, 0.0), row.conversion_factor),
+						", ".join(
+							get_link_to_form("Purchase Indent", name)
+							for name in submitted_indents_for_lines([line], exclude_indent=self.name)
+						)
+						or _("stock already issued"),
+					)
+				)
+				claimed.pop(line)
+
+		if problems:
+			frappe.throw(
+				"<br>".join(problems) + "<br><br>" + _("Indenting these again would order them twice."),
+				title=_("Already Indented"),
+			)
 
 	def set_defaults_on_items(self):
 		"""Fill row blanks from the header, then reflect the rows back up.
@@ -153,6 +204,135 @@ DIRECT_BUYING_CHILD_TABLES = (
 	"Supplier Quotation Item",
 )
 
+QTY_TOLERANCE = 0.0001
+
+
+# ------------------------------------------------------------------ duplicate indents
+#
+# A request line is "open" for indenting by what is left of it once submitted indents
+# and stock already issued against it are taken off -- all in stock UOM, per line, so a
+# part-indented line can still have its balance indented. Draft indents do not close a
+# line: the user is warned about them instead (see get_draft_indents_for_requests).
+
+
+def _sum_by_line(child_doctype, qty_field, lines, exclude_indent=None):
+	if not lines:
+		return {}
+	child = frappe.qb.DocType(child_doctype)
+	query = (
+		frappe.qb.from_(child)
+		.select(child.material_request_item, Sum(qty_field(child)))
+		.where(child.material_request_item.isin(lines) & (child.docstatus == 1))
+		.groupby(child.material_request_item)
+	)
+	if exclude_indent:
+		query = query.where(child.parent != exclude_indent)
+	return {line: flt(qty) for line, qty in query.run()}
+
+
+def submitted_indent_qty(lines, exclude_indent=None):
+	"""Stock-UOM quantity of each request line on submitted indents."""
+	return _sum_by_line("Purchase Indent Item", lambda c: c.stock_qty, lines, exclude_indent)
+
+
+def submitted_indents_for_lines(lines, exclude_indent=None):
+	if not lines:
+		return []
+	indent_item = frappe.qb.DocType("Purchase Indent Item")
+	query = (
+		frappe.qb.from_(indent_item)
+		.select(indent_item.parent)
+		.distinct()
+		.where(indent_item.material_request_item.isin(lines) & (indent_item.docstatus == 1))
+	)
+	if exclude_indent:
+		query = query.where(indent_item.parent != exclude_indent)
+	return [name for (name,) in query.run()]
+
+
+def open_request_line_qty(lines, exclude_indent=None):
+	"""What is still left to indent on each request line, in stock UOM."""
+	if not lines:
+		return {}
+	request_item = frappe.qb.DocType("Material Request Item")
+	requested = {
+		name: flt(qty)
+		for name, qty in frappe.qb.from_(request_item)
+		.select(request_item.name, request_item.stock_qty)
+		.where(request_item.name.isin(lines))
+		.run()
+	}
+	indented = submitted_indent_qty(lines, exclude_indent)
+	issued = _sum_by_line("Stock Entry Detail", lambda c: c.transfer_qty, lines)
+	return {
+		line: max(qty - indented.get(line, 0.0) - issued.get(line, 0.0), 0.0)
+		for line, qty in requested.items()
+	}
+
+
+def _fmt_qty(stock_qty, conversion_factor):
+	qty = flt(stock_qty) / (flt(conversion_factor) or 1.0)
+	return ("%.3f" % qty).rstrip("0").rstrip(".")
+
+
+def _fully_covered_requests(company):
+	"""Submitted requests in `company` with nothing left to indent on any line.
+
+	Only requests that already have a submitted indent or an issue are considered, which
+	keeps this to the handful that could be covered instead of every request on the site.
+	"""
+	return frappe.db.sql_list(
+		"""
+		select mri.parent
+		from `tabMaterial Request Item` mri
+		join `tabMaterial Request` mr on mr.name = mri.parent
+		left join (
+			select material_request_item, sum(stock_qty) qty
+			from `tabPurchase Indent Item` where docstatus = 1 and ifnull(material_request_item, '') != ''
+			group by material_request_item
+		) pi on pi.material_request_item = mri.name
+		left join (
+			select material_request_item, sum(transfer_qty) qty
+			from `tabStock Entry Detail` where docstatus = 1 and ifnull(material_request_item, '') != ''
+			group by material_request_item
+		) se on se.material_request_item = mri.name
+		where mr.company = %(company)s and mr.docstatus = 1
+			and mri.parent in (
+				select material_request from `tabPurchase Indent Item`
+				where docstatus = 1 and ifnull(material_request, '') != ''
+				union
+				select material_request from `tabStock Entry Detail`
+				where docstatus = 1 and ifnull(material_request, '') != ''
+			)
+		group by mri.parent
+		having sum(case when mri.stock_qty - ifnull(pi.qty, 0) - ifnull(se.qty, 0) > %(tolerance)s
+			then 1 else 0 end) = 0
+		""",
+		{"company": company, "tolerance": QTY_TOLERANCE},
+	)
+
+
+@frappe.whitelist()
+def get_draft_indents_for_requests(material_requests, exclude_indent=None):
+	"""Draft indents that already carry lines of these requests, for a warning before
+	the user adds them to another indent. Drafts are a claim the user may knowingly
+	override (an abandoned draft, say), so this informs rather than blocks."""
+	if not frappe.has_permission("Purchase Indent", "read"):
+		return []
+	names = frappe.parse_json(material_requests) if isinstance(material_requests, str) else material_requests
+	if not names:
+		return []
+	indent_item = frappe.qb.DocType("Purchase Indent Item")
+	query = (
+		frappe.qb.from_(indent_item)
+		.select(indent_item.material_request, indent_item.parent)
+		.distinct()
+		.where(indent_item.material_request.isin(list(names)) & (indent_item.docstatus == 0))
+	)
+	if exclude_indent:
+		query = query.where(indent_item.parent != exclude_indent)
+	return [{"material_request": mr, "indent": indent} for mr, indent in query.run()]
+
 
 def served_directly(material_request):
 	"""Buying documents raised straight from this Material Request, bypassing an indent."""
@@ -226,6 +406,10 @@ def get_indentable_material_requests(doctype, txt, searchfield, start, page_len,
 
 	query = _not_served_directly(query, material_request)
 
+	covered = _fully_covered_requests(filters.get("company"))
+	if covered:
+		query = query.where(material_request.name.notin(covered))
+
 	if txt:
 		query = query.where(material_request.name.like(f"%{txt}%"))
 
@@ -269,22 +453,55 @@ def make_purchase_indent(source_name, target_doc=None, args=None):
 	filtered_children = args.get("filtered_children") or []
 	qty_overrides = args.get("qty_overrides") or {}
 
+	# What other submitted indents and issues have not yet covered, per line. Lines the
+	# indent being built already holds are left out, so adding the same request twice
+	# into one indent cannot double it either.
+	existing = frappe.parse_json(target_doc) if isinstance(target_doc, str) else (target_doc or {})
+	# frappe._dict answers every attribute (as None), so check for a real Document
+	if isinstance(existing, Document):
+		existing = existing.as_dict()
+	existing_name = existing.get("name")
+	already_here = {row.get("material_request_item") for row in existing.get("items") or []}
+	source_lines = frappe.get_all("Material Request Item", filters={"parent": source_name}, pluck="name")
+	open_qty = open_request_line_qty(source_lines, exclude_indent=existing_name)
+	selected, already_indented = [], []
+
 	def select_item(source_row):
+		if source_row.name in already_here:
+			return False
+		if open_qty.get(source_row.name, 0.0) <= QTY_TOLERANCE:
+			already_indented.append(source_row.name)
+			return False
 		# An override of zero means stock covers the line in full, so there is nothing
 		# to indent and the row is dropped rather than mapped at qty 0.
 		if source_row.name in qty_overrides and flt(qty_overrides[source_row.name]) <= 0:
 			return False
 		# Empty means whole requests were ticked, so every row maps. Non-empty means
 		# the user drilled into the grid, and only what they chose may come through.
-		return source_row.name in filtered_children if filtered_children else True
+		if filtered_children and source_row.name not in filtered_children:
+			return False
+		selected.append(source_row.name)
+		return True
 
 	def override_qty(source_row, target_row, source_parent):
-		if source_row.name not in qty_overrides:
-			return
-		target_row.qty = flt(qty_overrides[source_row.name])
-		target_row.stock_qty = target_row.qty * (flt(source_row.conversion_factor) or 1.0)
+		factor = flt(source_row.conversion_factor) or 1.0
+		wanted = flt(qty_overrides[source_row.name]) if source_row.name in qty_overrides else flt(source_row.qty)
+		# Never more than is left, so a part-indented line maps only its balance.
+		target_row.qty = min(wanted, open_qty.get(source_row.name, 0.0) / factor)
+		target_row.stock_qty = target_row.qty * factor
 
 	def postprocess(source, target):
+		if not selected and already_indented:
+			indents = submitted_indents_for_lines(already_indented, exclude_indent=existing_name)
+			frappe.throw(
+				_("{0} is already fully indented on {1}. Indenting it again would order it twice.").format(
+					get_link_to_form("Material Request", source.name),
+					", ".join(get_link_to_form("Purchase Indent", name) for name in indents)
+					or _("earlier indents and issues"),
+				),
+				title=_("Already Indented"),
+			)
+
 		# Only fires when nothing at all mapped -- accumulating a second request into an
 		# existing indent leaves the first request's rows in place, so a source that
 		# contributes nothing is a silent no-op rather than an error that would discard

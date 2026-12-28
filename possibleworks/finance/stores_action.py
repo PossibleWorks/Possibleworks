@@ -119,9 +119,14 @@ def _received_stock_qty_by_indent_row(indent_rows):
 	if not indent_rows:
 		return {}
 
+	# A local purchase receives against the indent row directly (local_purchase.py).
+	from possibleworks.finance.local_purchase import received_qty_by_indent_row
+
+	received = dict(received_qty_by_indent_row(indent_rows))
+
 	by_order_row = _indent_row_by_order_row(indent_rows)
 	if not by_order_row:
-		return {}
+		return received
 	order_rows = list(by_order_row)
 
 	pr_item = frappe.qb.DocType("Purchase Receipt Item")
@@ -149,7 +154,6 @@ def _received_stock_qty_by_indent_row(indent_rows):
 		.run()
 	)
 
-	received = {}
 	for order_row, qty in (*by_receipt, *by_invoice):
 		indent_row = by_order_row[order_row]
 		received[indent_row] = received.get(indent_row, 0.0) + flt(qty)
@@ -427,6 +431,13 @@ def make_material_receipt(source_name, target_doc=None, args=None):
 		target.set_transfer_qty()
 		target.set_actual_qty()
 		target.calculate_rate_and_amount(raise_error_if_no_rate=False)
+
+		# The receipt form shows the rate per unit of the row's UOM (local_purchase.py).
+		if frappe.get_meta("Stock Entry Detail").has_field("custom_rate"):
+			for row in target.items:
+				if not flt(row.get("custom_rate")):
+					row.custom_rate = flt(row.basic_rate) * (flt(row.conversion_factor) or 1.0)
+				row.custom_amount = flt(row.qty) * flt(row.custom_rate)
 
 	return get_mapped_doc(
 		"Material Request",

@@ -2,7 +2,8 @@
 # For license information, please see license.txt
 
 """Keeps a Purchase Indent's `ordered_qty`, `% Ordered` and status in step with the
-Purchase Orders raised from it.
+Purchase Orders raised from it, and the local purchases (Stock Entry, Material Receipt)
+received against it -- see local_purchase.py.
 
 Purchase Order drives Material Request's `per_ordered` through its own `status_updater`
 (see `purchase_order.py`), but that list is defined on erpnext's controller and cannot
@@ -60,10 +61,16 @@ def update_ordered_qty(purchase_indent):
 		.run()
 	)
 
+	# A local purchase (Stock Entry, Material Receipt) fetched from the indent buys it
+	# just as a Purchase Order does, so its accepted quantity counts as ordered too.
+	from possibleworks.finance.local_purchase import received_qty_by_indent
+
+	bought_locally = received_qty_by_indent(purchase_indent)
+
 	requested_total = ordered_total = 0.0
 
 	for row in indent.items:
-		row_ordered = flt(ordered_by_row.get(row.name))
+		row_ordered = flt(ordered_by_row.get(row.name)) + flt(bought_locally.get(row.name))
 
 		if flt(row.ordered_qty) != row_ordered:
 			# update_modified=False: this fires from another document's submit, and
