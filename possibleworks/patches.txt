@@ -32,3 +32,5 @@ possibleworks.patches.v1_19.create_receipt_approvers_field
 possibleworks.patches.v1_21.greet_notification_recipient_individually
 possibleworks.patches.v1_22.add_remarks_fields
 possibleworks.patches.v1_23.create_local_purchase_fields
+possibleworks.patches.v1_20.backfill_contract_completed_notice
+possibleworks.patches.v1_21.create_contract_contact_fields

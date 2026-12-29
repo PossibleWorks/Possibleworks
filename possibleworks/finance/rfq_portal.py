@@ -1,10 +1,11 @@
-import hashlib
 import json
 
 import frappe
 from frappe.utils import add_days, flt, get_datetime, get_url, now_datetime
 
 from erpnext.accounts.party import get_party_account_currency
+from possibleworks.utils.portal_links import build_portal_url
+from possibleworks.utils.tokens import hash_token, new_token
 
 
 # =============================================================================
@@ -22,70 +23,37 @@ from erpnext.accounts.party import get_party_account_currency
 # =============================================================================
 
 def _get_guest_quotation_portal_base_url():
-	"""Reads the deployed frontend's origin from Possibleworks Settings (just
-	the protocol + host, e.g. https://app.possibleworks.com - no path) instead
-	of a hardcoded value, so this works the same in dev, staging, and every
-	tenant's production deployment. Appends the frontend's fixed
-	/supplier-quote route ourselves, so whoever fills in the setting only
-	ever has to paste the bare origin."""
-	origin = frappe.db.get_single_value(
-		"Possibleworks Settings", "guest_quotation_portal_base_url"
-	)
-	origin = (origin or "").rstrip("/")
-	if not origin:
-		return ""
-	return f"{origin}/supplier-quote"
-
-
-def _resolve_tenant_uuid(company):
-	"""pw-server-v3 stamps this on each Frappe Company when the org connects
-	(same field frappeDoctypeOperations.ts already matches on, in reverse)."""
-	return frappe.get_cached_value("Company", company, "custom_tenant_id")
-
-
-def _hash_token(raw_token):
-	return hashlib.sha256(raw_token.encode()).hexdigest()
+	"""The deployed frontend's origin (protocol + host, no path) from Possibleworks
+	Settings, so dev, staging and every tenant deployment work the same."""
+	return frappe.db.get_single_value("Possibleworks Settings", "guest_quotation_portal_base_url")
 
 
 def generate_and_store_token(rfq_supplier, validity_days):
 	"""Mints a fresh guest-access token for one RFQ-supplier row, stores its
 	hash + expiry on that row (never the raw token), and returns the raw
 	token to embed in the email link."""
-	raw_token = frappe.generate_hash(length=48)
-	rfq_supplier.pw_quote_token_hash = _hash_token(raw_token)
+	raw_token, token_hash = new_token()
+	rfq_supplier.pw_quote_token_hash = token_hash
 	rfq_supplier.pw_quote_token_expires_on = add_days(now_datetime(), int(validity_days or 7))
 	return raw_token
 
 
 def build_guest_quotation_url(raw_token, company):
-	tenant_uuid = _resolve_tenant_uuid(company)
-	if not tenant_uuid:
-		frappe.log_error(
-			title="RFQ guest link: no custom_tenant_id on Company",
-			message=f"Company {company} has no custom_tenant_id set - the guest link cannot be built.",
-		)
-		return None
-
-	base_url = _get_guest_quotation_portal_base_url()
-	if not base_url:
-		frappe.log_error(
-			title="RFQ guest link: Supplier Quotation Portal URL not configured",
-			message=(
-				"Possibleworks Settings has no Supplier Quotation Portal URL set - "
-				"the guest link cannot be built. Set it under Possibleworks Settings "
-				"> Supplier Portal."
-			),
-		)
-		return None
-
-	return f"{base_url}/{tenant_uuid}/{raw_token}"
+	return build_portal_url(
+		_get_guest_quotation_portal_base_url(),
+		"supplier-quote",
+		company,
+		raw_token,
+		label="RFQ guest link",
+		base_setting="Supplier Quotation Portal URL",
+	)
 
 
 def _find_supplier_row_by_token(raw_token):
 	"""Looks up the Request for Quotation Supplier row this token belongs to.
 	This table is small (one row per supplier per RFQ ever sent), so a
 	filtered lookup on the hash is fine - no separate index needed."""
-	token_hash = _hash_token(raw_token)
+	token_hash = hash_token(raw_token)
 	return frappe.db.get_value(
 		"Request for Quotation Supplier",
 		{"pw_quote_token_hash": token_hash},

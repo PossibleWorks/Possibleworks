@@ -4,3 +4,4 @@ Observer
 HR Documents
 Onboarding
 Finance
+Contracts
