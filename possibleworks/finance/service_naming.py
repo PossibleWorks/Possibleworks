@@ -24,3 +24,15 @@ def set_service_naming_series(doc, method=None):
 	"""
 	if doc.get("material_request_type") == "Service":
 		doc.naming_series = SERVICE_NAMING_SERIES[doc.doctype]
+
+
+def add_company_abbreviation(doc, method=None):
+	"""Start the ID with the company's abbreviation, e.g. GVS-MAT-MR-2026-00001. The counter
+	belongs to the whole prefix, so every company also gets a number sequence of its own.
+
+	Runs after set_service_naming_series. The abbreviation goes in as erpnext's ABBR variable
+	rather than as text, which would be misread if it had a "." or matched a date code.
+	"""
+	series = doc.get("naming_series")
+	if series and "ABBR" not in series.split(".") and doc.get("company"):
+		doc.naming_series = f".ABBR.-{series}"

@@ -168,11 +168,17 @@ doc_events = {
 	},
 
 	"Material Request": {
-		"before_insert": "possibleworks.finance.service_naming.set_service_naming_series",
+		"before_insert": [
+			"possibleworks.finance.service_naming.set_service_naming_series",
+			"possibleworks.finance.service_naming.add_company_abbreviation",
+		],
 	},
 	"Purchase Indent": {
 		"on_update": "possibleworks.finance.attachment_carry_forward.carry_forward",
-		"before_insert": "possibleworks.finance.service_naming.set_service_naming_series",
+		"before_insert": [
+			"possibleworks.finance.service_naming.set_service_naming_series",
+			"possibleworks.finance.service_naming.add_company_abbreviation",
+		],
 		"on_submit": "possibleworks.finance.budget.enforce_cumulative_budget_on_submit",
 	},
 	# Local purchases (LPV) are Material Receipts: Purchase Receipt's fields, rejected
