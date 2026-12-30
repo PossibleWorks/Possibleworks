@@ -37,10 +37,10 @@ FOLDER_NAME = "Carried Forward Attachments"
 FOLDER = f"Home/{FOLDER_NAME}"
 
 
-def _link_fields(doctype):
+def link_fields(doctype, stages=STAGES):
 	"""(table fieldname or None for the header, doctype holding the fields, fields that can
 	link to an earlier stage)."""
-	earlier = STAGES[: STAGES.index(doctype)]
+	earlier = stages[: stages.index(doctype)]
 	meta = frappe.get_meta(doctype)
 	tables = [(None, meta)] + [(df.fieldname, frappe.get_meta(df.options)) for df in meta.get_table_fields()]
 	for table, table_meta in tables:
@@ -68,7 +68,7 @@ def _direct_sources(doc):
 	earlier = STAGES[: STAGES.index(doc.doctype)]
 	return {
 		link
-		for table, _doctype, fields in _link_fields(doc.doctype)
+		for table, _doctype, fields in link_fields(doc.doctype)
 		for row in ([doc] if table is None else doc.get(table) or [])
 		for link in _links_in(row, fields, earlier)
 	}
@@ -86,7 +86,7 @@ def _all_sources(direct):
 		if not names:
 			continue
 		earlier = STAGES[: STAGES.index(doctype)]
-		for table, table_doctype, fields in _link_fields(doctype):
+		for table, table_doctype, fields in link_fields(doctype):
 			columns = {df.fieldname for df in fields} | {df.options for df in fields if df.fieldtype != "Link"}
 			filters = (
 				{"name": ["in", names]}

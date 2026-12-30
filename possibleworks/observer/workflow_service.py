@@ -247,16 +247,25 @@ def get_workflow_position(doctype: str, docname: str) -> Dict:
     needs the document and Frappe's own evaluator, and without it a branching state
     (approve under a threshold, escalate over it) offers every branch at once.
     """
-    from frappe.model.workflow import get_workflow_name, is_transition_condition_satisfied
+    from frappe.model.workflow import get_workflow_name
 
-    from possibleworks.finance.receipt_approval import assigned_approvers
-
-    workflow_name = get_workflow_name(doctype)
-    if not workflow_name:
+    if not get_workflow_name(doctype):
         return {"current_state": None, "is_initial_state": False, "transitions": []}
 
     doc = frappe.get_doc(doctype, docname)
     doc.check_permission("read")
+    return workflow_position(doc)
+
+
+def workflow_position(doc) -> Dict:
+    """`get_workflow_position` for server code, with no permission check of its own."""
+    from frappe.model.workflow import get_workflow_name, is_transition_condition_satisfied
+
+    from possibleworks.finance.receipt_approval import assigned_approvers
+
+    workflow_name = get_workflow_name(doc.doctype)
+    if not workflow_name:
+        return {"current_state": None, "is_initial_state": False, "transitions": []}
 
     workflow = frappe.get_cached_doc("Workflow", workflow_name)
     current_state = doc.get(workflow.workflow_state_field)
