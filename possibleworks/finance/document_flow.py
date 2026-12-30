@@ -17,7 +17,7 @@ import frappe
 from frappe import _
 
 from possibleworks.finance.attachment_carry_forward import STAGES, link_fields
-from possibleworks.observer.workflow_service import workflow_position
+from possibleworks.observer.workflow_service import pending_with, workflow_position
 
 # Each in flow order. Payments end all three, so a payment's own links decide which it is in.
 FLOWS = (
@@ -392,17 +392,14 @@ def _waiting_for_approval(doctype, doc):
 	raised_by = frappe.get_cached_value("User", doc.owner, "full_name") or doc.owner
 	if not doc.get("workflow_state"):
 		return _("Not submitted yet, with {0}").format(raised_by)
-	position = workflow_position(frappe.get_doc(doctype, doc.name))
+	full_doc = frappe.get_doc(doctype, doc.name)
+	position = workflow_position(full_doc)
 	if position["is_initial_state"]:
 		return _("Not sent for approval yet, with {0}").format(raised_by)
 	if position["current_state"] == "Rejected":
 		return _("Rejected, back with {0}").format(raised_by)
-	approvers = [
-		frappe.get_cached_value("User", user, "full_name") or user for user in position.get("assigned_to") or []
-	] or list(dict.fromkeys(role for t in position["transitions"] for role in t["allowed_roles"]))
-	if not approvers:
-		return _("Waiting for approval")
-	return _("Pending with {0}").format(_(" or ").join(approvers))
+	approvers = pending_with(full_doc, position)
+	return _("Pending with {0}").format(approvers) if approvers else _("Waiting for approval")
 
 
 def _waiting_for_next_step(doctype, doc, later):
