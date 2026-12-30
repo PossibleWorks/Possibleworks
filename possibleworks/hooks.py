@@ -155,6 +155,7 @@ doc_events = {
 	# after_insert / on_submit also attach the RFQ's stored AI quotation comparison
 	# (finance/quotation_comparison_file.py); on_submit only fills a gap after_insert left.
 	"Purchase Order": {
+		"on_update": "possibleworks.finance.attachment_carry_forward.carry_forward",
 		"after_insert": "possibleworks.finance.quotation_comparison_file.attach_to_purchase_order",
 		"on_submit": [
 			"possibleworks.finance.purchase_indent_status.update_from_purchase_order",
@@ -170,12 +171,14 @@ doc_events = {
 		"before_insert": "possibleworks.finance.service_naming.set_service_naming_series",
 	},
 	"Purchase Indent": {
+		"on_update": "possibleworks.finance.attachment_carry_forward.carry_forward",
 		"before_insert": "possibleworks.finance.service_naming.set_service_naming_series",
 		"on_submit": "possibleworks.finance.budget.enforce_cumulative_budget_on_submit",
 	},
 	# Local purchases (LPV) are Material Receipts: Purchase Receipt's fields, rejected
 	# stock, discount and totals, and the indent/request they were fetched from.
 	"Stock Entry": {
+		"on_update": "possibleworks.finance.attachment_carry_forward.carry_forward",
 		"before_validate": "possibleworks.finance.local_purchase.before_validate",
 		"validate": "possibleworks.finance.local_purchase.validate",
 		"before_submit": "possibleworks.finance.local_purchase.before_submit",
@@ -183,6 +186,7 @@ doc_events = {
 		"on_cancel": "possibleworks.finance.local_purchase.on_submit_or_cancel",
 	},
 	"Purchase Receipt": {
+		"on_update": "possibleworks.finance.attachment_carry_forward.carry_forward",
 		"before_insert": "possibleworks.finance.service_naming.set_service_naming_series",
 		"validate": "possibleworks.finance.receipt_approval.guard_receipt_approval",
 	},
@@ -196,6 +200,7 @@ doc_events = {
 		"validate": "possibleworks.hr_documents.sandwich_leave_policy.payroll.apply_sandwich_payment_days_adjustment",
 	},
 	"Purchase Invoice": {
+		"on_update": "possibleworks.finance.attachment_carry_forward.carry_forward",
 		"before_validate": [
 			"possibleworks.finance.invoice_taxes.apply_tds_from_supplier",
 			"possibleworks.finance.invoice_taxes.validate_tds_rates",
@@ -206,6 +211,13 @@ doc_events = {
 	"Sales Invoice": {
 		"before_validate": "possibleworks.finance.invoice_taxes.validate_item_tax_templates",
 	},
+	# Carries attachments from the earlier purchase documents; the doctypes above that are
+	# part of that flow have the same hook.
+	"Request for Quotation": {"on_update": "possibleworks.finance.attachment_carry_forward.carry_forward"},
+	"Supplier Quotation": {"on_update": "possibleworks.finance.attachment_carry_forward.carry_forward"},
+	"Landed Cost Voucher": {"on_update": "possibleworks.finance.attachment_carry_forward.carry_forward"},
+	"Payment Request": {"on_update": "possibleworks.finance.attachment_carry_forward.carry_forward"},
+	"Payment Entry": {"on_update": "possibleworks.finance.attachment_carry_forward.carry_forward"},
     "*": {
         "after_insert": "possibleworks.observer.observer.handle_workflow_event",
         "on_update": "possibleworks.observer.observer.handle_workflow_event",
