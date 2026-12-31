@@ -2,9 +2,11 @@ from email.utils import formataddr, parseaddr
 
 import frappe
 from erpnext.buying.doctype.request_for_quotation.request_for_quotation import RequestforQuotation
+from frappe.desk.form.load import get_attachments
 from frappe.email.doctype.email_account.email_account import EmailAccount
 from frappe.utils import format_date
 
+from possibleworks.finance.attachment_carry_forward import FOLDER as CARRIED_FORWARD_FOLDER
 from possibleworks.finance.queries import supplier_contact_number
 from possibleworks.finance.rfq_portal import build_guest_quotation_url, generate_and_store_token
 
@@ -100,6 +102,15 @@ class CustomRequestForQuotation(RequestforQuotation):
 					rfq_supplier.save()
 		finally:
 			self.message_for_supplier = original_message
+
+	def get_attachments(self):
+		"""Files mailed to suppliers: only those attached to the RFQ itself. Files carried
+		forward from the request or indent are internal until a buyer attaches them here."""
+		return [
+			file.name
+			for file in get_attachments(self.doctype, self.name)
+			if file.folder != CARRIED_FORWARD_FOLDER
+		]
 
 	def send_email(self, data, sender, subject, message, attachments):
 		"""Send the supplier RFQ from the site's outgoing address, not the buyer's.

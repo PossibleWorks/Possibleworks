@@ -155,6 +155,7 @@ doc_events = {
 	# after_insert / on_submit also attach the RFQ's stored AI quotation comparison
 	# (finance/quotation_comparison_file.py); on_submit only fills a gap after_insert left.
 	"Purchase Order": {
+		"on_update": "possibleworks.finance.attachment_carry_forward.carry_forward",
 		"after_insert": "possibleworks.finance.quotation_comparison_file.attach_to_purchase_order",
 		"on_submit": [
 			"possibleworks.finance.purchase_indent_status.update_from_purchase_order",
@@ -163,19 +164,31 @@ doc_events = {
 		],
 		"on_cancel": "possibleworks.finance.purchase_indent_status.update_from_purchase_order",
 		"on_update_after_submit": "possibleworks.finance.purchase_indent_status.update_from_purchase_order",
-		"before_insert": "possibleworks.finance.service_naming.set_service_naming_series",
+		"before_insert": [
+			"possibleworks.finance.service_naming.set_service_naming_series",
+			"possibleworks.finance.service_naming.add_company_abbreviation",
+		],
 	},
 
 	"Material Request": {
-		"before_insert": "possibleworks.finance.service_naming.set_service_naming_series",
+		"before_insert": [
+			"possibleworks.finance.service_naming.set_service_naming_series",
+			"possibleworks.finance.service_naming.add_company_abbreviation",
+		],
 	},
 	"Purchase Indent": {
-		"before_insert": "possibleworks.finance.service_naming.set_service_naming_series",
+		"on_update": "possibleworks.finance.attachment_carry_forward.carry_forward",
+		"before_insert": [
+			"possibleworks.finance.service_naming.set_service_naming_series",
+			"possibleworks.finance.service_naming.add_company_abbreviation",
+		],
 		"on_submit": "possibleworks.finance.budget.enforce_cumulative_budget_on_submit",
 	},
 	# Local purchases (LPV) are Material Receipts: Purchase Receipt's fields, rejected
 	# stock, discount and totals, and the indent/request they were fetched from.
 	"Stock Entry": {
+		"before_insert": "possibleworks.finance.service_naming.add_company_abbreviation",
+		"on_update": "possibleworks.finance.attachment_carry_forward.carry_forward",
 		"before_validate": "possibleworks.finance.local_purchase.before_validate",
 		"validate": "possibleworks.finance.local_purchase.validate",
 		"before_submit": "possibleworks.finance.local_purchase.before_submit",
@@ -183,7 +196,11 @@ doc_events = {
 		"on_cancel": "possibleworks.finance.local_purchase.on_submit_or_cancel",
 	},
 	"Purchase Receipt": {
-		"before_insert": "possibleworks.finance.service_naming.set_service_naming_series",
+		"on_update": "possibleworks.finance.attachment_carry_forward.carry_forward",
+		"before_insert": [
+			"possibleworks.finance.service_naming.set_service_naming_series",
+			"possibleworks.finance.service_naming.add_company_abbreviation",
+		],
 		"validate": "possibleworks.finance.receipt_approval.guard_receipt_approval",
 	},
 	# Reduces payment_days for the Sandwich Leave Policy's holiday-only gap days (the
@@ -196,6 +213,8 @@ doc_events = {
 		"validate": "possibleworks.hr_documents.sandwich_leave_policy.payroll.apply_sandwich_payment_days_adjustment",
 	},
 	"Purchase Invoice": {
+		"before_insert": "possibleworks.finance.service_naming.add_company_abbreviation",
+		"on_update": "possibleworks.finance.attachment_carry_forward.carry_forward",
 		"before_validate": [
 			"possibleworks.finance.invoice_taxes.apply_tds_from_supplier",
 			"possibleworks.finance.invoice_taxes.validate_tds_rates",
@@ -204,8 +223,39 @@ doc_events = {
 		"on_submit": "possibleworks.finance.purchase_indent_budget_status.update_from_purchase_invoice",
 	},
 	"Sales Invoice": {
+		"before_insert": "possibleworks.finance.service_naming.add_company_abbreviation",
 		"before_validate": "possibleworks.finance.invoice_taxes.validate_item_tax_templates",
 	},
+	# Carries attachments from the earlier purchase documents; the doctypes above that are
+	# part of that flow have the same hook.
+	"Request for Quotation": {
+		"before_insert": "possibleworks.finance.service_naming.add_company_abbreviation",
+		"on_update": "possibleworks.finance.attachment_carry_forward.carry_forward",
+	},
+	"Supplier Quotation": {
+		"before_insert": "possibleworks.finance.service_naming.add_company_abbreviation",
+		"on_update": "possibleworks.finance.attachment_carry_forward.carry_forward",
+	},
+	"Landed Cost Voucher": {
+		"before_insert": "possibleworks.finance.service_naming.add_company_abbreviation",
+		"on_update": "possibleworks.finance.attachment_carry_forward.carry_forward",
+	},
+	"Payment Request": {
+		"before_insert": "possibleworks.finance.service_naming.add_company_abbreviation",
+		"on_update": "possibleworks.finance.attachment_carry_forward.carry_forward",
+	},
+	"Payment Entry": {
+		"before_insert": "possibleworks.finance.service_naming.add_company_abbreviation",
+		"on_update": "possibleworks.finance.attachment_carry_forward.carry_forward",
+	},
+	# Company abbreviation at the start of the ID, as on the finance doctypes above.
+	"Payment Order": {"before_insert": "possibleworks.finance.service_naming.add_company_abbreviation"},
+	"Journal Entry": {"before_insert": "possibleworks.finance.service_naming.add_company_abbreviation"},
+	"Expense Claim": {"before_insert": "possibleworks.finance.service_naming.add_company_abbreviation"},
+	"Bank Transaction": {"before_insert": "possibleworks.finance.service_naming.add_company_abbreviation"},
+	"Quotation": {"before_insert": "possibleworks.finance.service_naming.add_company_abbreviation"},
+	"Sales Order": {"before_insert": "possibleworks.finance.service_naming.add_company_abbreviation"},
+	"Delivery Note": {"before_insert": "possibleworks.finance.service_naming.add_company_abbreviation"},
     "*": {
         "after_insert": "possibleworks.observer.observer.handle_workflow_event",
         "on_update": "possibleworks.observer.observer.handle_workflow_event",

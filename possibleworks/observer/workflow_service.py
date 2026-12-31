@@ -247,16 +247,27 @@ def get_workflow_position(doctype: str, docname: str) -> Dict:
     needs the document and Frappe's own evaluator, and without it a branching state
     (approve under a threshold, escalate over it) offers every branch at once.
     """
-    from frappe.model.workflow import get_workflow_name, is_transition_condition_satisfied
+    from frappe.model.workflow import get_workflow_name
 
-    from possibleworks.finance.receipt_approval import assigned_approvers
-
-    workflow_name = get_workflow_name(doctype)
-    if not workflow_name:
+    if not get_workflow_name(doctype):
         return {"current_state": None, "is_initial_state": False, "transitions": []}
 
     doc = frappe.get_doc(doctype, docname)
     doc.check_permission("read")
+    position = workflow_position(doc)
+    position["pending_with"] = pending_with(doc, position)
+    return position
+
+
+def workflow_position(doc) -> Dict:
+    """`get_workflow_position` for server code, with no permission check of its own."""
+    from frappe.model.workflow import get_workflow_name, is_transition_condition_satisfied
+
+    from possibleworks.finance.receipt_approval import assigned_approvers
+
+    workflow_name = get_workflow_name(doc.doctype)
+    if not workflow_name:
+        return {"current_state": None, "is_initial_state": False, "transitions": []}
 
     workflow = frappe.get_cached_doc("Workflow", workflow_name)
     current_state = doc.get(workflow.workflow_state_field)
@@ -300,3 +311,44 @@ def get_workflow_position(doctype: str, docname: str) -> Dict:
             if t.next_state == current_state
         ],
     }
+
+
+MAX_NAMES = 3
+
+
+def pending_with(doc, position) -> Optional[str]:
+    """The people a document is waiting on, by name: "Asta Staria or Kol Mikaelson".
+
+    They are the users the step is assigned to or, when it goes by role, those holders of
+    the role who could really act: enabled, able to open this document (which is what tells
+    one company's approver from another's) and not blocked from approving their own. The role
+    is named only when nobody qualifies. None when nothing is being waited for.
+    """
+    from frappe.model.workflow import has_approval_access
+    from frappe.utils.user import get_users_with_role
+
+    # Submitted documents are past their approvals, even if the workflow offers a way back.
+    if doc.docstatus != 0 or position["is_initial_state"] or not position["transitions"]:
+        return None
+
+    users = list(position.get("assigned_to") or [])
+    roles = list(dict.fromkeys(role for t in position["transitions"] for role in t["allowed_roles"]))
+    # Administrators are allowed to step in; they are not who the document is waiting for.
+    roles = [role for role in roles if role != "System Manager"] or roles
+    if not users:
+        for transition in position["transitions"]:
+            for role in transition["allowed_roles"]:
+                if role not in roles:
+                    continue
+                for user in get_users_with_role(role):
+                    if (
+                        user not in users
+                        and has_approval_access(user, doc, transition)
+                        and frappe.has_permission(doc.doctype, "read", doc, user=user)
+                    ):
+                        users.append(user)
+
+    names = sorted(frappe.get_cached_value("User", user, "full_name") or user for user in users) or roles
+    if len(names) > MAX_NAMES:
+        names = [", ".join(names[:MAX_NAMES]), frappe._("{0} others").format(len(names) - MAX_NAMES)]
+    return frappe._(" or ").join(names) or None
