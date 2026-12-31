@@ -466,5 +466,5 @@ def _upcoming(flow, documents):
 	return [
 		_(SERVICE_LABELS.get(doctype, doctype) if service else doctype)
 		for doctype in flow[flow.index(last) + 1 :]
-		if doctype in MAIN_STEPS
+		if doctype in MAIN_STEPS or (doctype == "Supplier Quotation" and last == "Request for Quotation")
 	]
